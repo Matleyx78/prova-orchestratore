@@ -3,8 +3,8 @@
 An open issue or pull request is a stuck chain when:
 - the chain has started (a "Presa in carico" comment or a mention of an agent);
 - it has none of the labels that mean "waiting for the owner" or "finished"
-  (pronta, decisione, ferma, proposta), unless it has `decisione` and the
-  last comment is the owner's decision that no agent picked up;
+  (pronta, decisione, ferma, proposta, avvia-da-chat), unless it has
+  `decisione` and the last comment is the owner's decision that no agent picked up;
 - an issue is not handled by an open pull request that closes it;
 - nothing has moved for at least SOGLIA_MINUTI minutes (and at most 24 hours:
   older items predate the sentinel and are left alone).
@@ -25,7 +25,8 @@ REPO = os.environ["GITHUB_REPOSITORY"]
 TOKEN = os.environ["GITHUB_TOKEN"]
 SOGLIA = int(os.environ.get("SOGLIA_MINUTI", "30") or "30")
 DRY_RUN = os.environ.get("DRY_RUN") == "1"
-STOP_LABELS = {"pronta", "decisione", "ferma", "proposta"}
+# avvia-da-chat: the owner has to start Codex from the chat (scripts/da-chat.sh).
+STOP_LABELS = {"pronta", "decisione", "ferma", "proposta", "avvia-da-chat"}
 STARTED = re.compile(r"Presa in carico|@claude|@codex", re.IGNORECASE)
 DECIDED = re.compile(r"^\s*@\w+ Decisione del responsabile:", re.IGNORECASE)
 CLOSES = re.compile(r"(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
