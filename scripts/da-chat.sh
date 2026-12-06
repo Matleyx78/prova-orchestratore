@@ -20,8 +20,12 @@ token="${GH_TOKEN_UTENTE:-${GH_TOKEN:-}}"
 
 # A pull request also names its branch, so the chat starts on the right one.
 where="issue #$number"
-branch="$(GH_TOKEN="$token" gh api "repos/$repo/pulls/$number" --jq '.head.ref' 2>/dev/null || true)"
-[ -n "$branch" ] && where="pull request #$number (ramo \`$branch\`)"
+# On an issue the call fails (404) and gh prints the error on stdout: use the
+# output only when the call succeeds.
+if branch="$(GH_TOKEN="$token" gh api "repos/$repo/pulls/$number" --jq '.head.ref' 2>/dev/null)" \
+    && [ -n "$branch" ]; then
+  where="pull request #$number (ramo \`$branch\`)"
+fi
 
 message="Repository $repo, $where. Prima di tutto esegui git fetch origin. Leggi AGENTS.md e seguilo alla lettera. $task Sei stato avviato dalla chat con $model, impegno $effort: scrivili così nella pull request e nei commenti. Quando prendi in carico togli l'etichetta avvia-da-chat."
 
