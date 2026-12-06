@@ -99,3 +99,24 @@ correzione tocca solo ciò che è stato segnalato e riporta la CI al verde?
 
 Se le prove 3 e 4 riescono con almeno un'identità per agente,
 l'orchestratore si può fare. Se no, ci si ferma qui.
+
+## Prova 5: avvio dalla chat (riserva, tecnigrafo#1165, T7)
+
+Una menzione avvia Codex con il modello di serie. Per i lavori difficili
+`scripts/passa.sh` e `scripts/avvia.sh` non scrivono la menzione: chiamano
+`scripts/da-chat.sh`, che mette l'etichetta `avvia-da-chat` e scrive il
+messaggio da incollare nella chat di Codex (modello e impegno in
+`CHAT_MODELLO` e `CHAT_IMPEGNO`, di serie GPT-6.1 Sol alto). La sentinella non
+conta come ferme le issue e pull request con `avvia-da-chat`; l'agente toglie
+l'etichetta quando prende in carico.
+
+Quando:
+
+| Script | Lavoro per Codex che parte dalla chat |
+|---|---|
+| `passa.sh` | correzioni dal giro 2; qualunque passaggio se la issue collegata (`Closes #N`) è `impegnativa` |
+| `avvia.sh` | issue `impegnativa`; ripresa dopo una decisione (la issue aveva `decisione`) |
+| entrambi | `AVVIA_DA_CHAT=1` nell'ambiente |
+
+Da annotare: il messaggio basta a Codex per lavorare senza altre domande? Quanti
+passi a mano servono? La catena riprende da sola dopo (passaggio finale)?

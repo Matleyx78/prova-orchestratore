@@ -58,6 +58,25 @@ if [ -z "$token" ]; then
   exit 1
 fi
 
+# Hard work for Codex starts from the chat, where the owner chooses model and
+# effort; a mention would start the default model (tecnigrafo#1143, proposal 1).
+if [ "$agent" = codex ]; then
+  why=""
+  linked="$(GH_TOKEN="$token" gh api "repos/Matleyx78/prova-orchestratore/pulls/$pr" --jq '.body // ""' \
+    | grep -oiE '(closes|fixes|resolves) #[0-9]+' | head -n 1 | grep -oE '[0-9]+' || true)"
+  if [ "${AVVIA_DA_CHAT:-}" = 1 ]; then
+    why="richiesto con AVVIA_DA_CHAT=1"
+  elif [ "$kind" = correzioni ] && [ "$round" -ge 2 ]; then
+    why="correzioni del giro $round"
+  elif [ -n "$linked" ] && GH_TOKEN="$token" gh api "repos/Matleyx78/prova-orchestratore/issues/$linked/labels" \
+      --jq '.[].name' | grep -qx impegnativa; then
+    why="la issue #$linked è impegnativa"
+  fi
+  if [ -n "$why" ]; then
+    GH_TOKEN_UTENTE="$token" exec bash "$(dirname "$0")/da-chat.sh" "$pr" "$why" "$task"
+  fi
+fi
+
 body="$prefix Leggi AGENTS.md e seguilo alla lettera. $task"
 GH_TOKEN="$token" gh api "repos/Matleyx78/prova-orchestratore/issues/$target/comments" \
   -f body="$body" --jq '.html_url'

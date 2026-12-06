@@ -14,6 +14,9 @@ Su una issue o pull request che esiste già, **subito**, prima di modificare:
 3. Aggiungi `AA-Presa in carico` e commenta "Presa in carico da <nome
    dell'agente>".
 4. Togli l'etichetta quando hai finito, o se ti fermi prima.
+5. Se c'è l'etichetta `avvia-da-chat`, toglila: vuol dire che il responsabile
+   ti ha avviato dalla chat, con il messaggio pronto scritto da
+   `scripts/da-chat.sh`.
 
 ```sh
 gh api repos/Matleyx78/prova-orchestratore/issues/<numero>/labels -f "labels[]=AA-Presa in carico"
