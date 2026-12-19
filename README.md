@@ -41,3 +41,11 @@ può diventare verde o rossa.
    secret `RELAY_APP_PRIVATE_KEY`.
 
 Le prove, una per una, sono in `docs/PROVE.md`.
+
+## La macchina della catena (tecnigrafo#1174)
+
+La cartella `macchina/` contiene la macchina locale: supervisore, `installa`
+per la VM, sonde e strumenti delle prove di guasto. Con la variabile
+`MOTORE_CATENA` = `locale`, `scripts/passa.sh`, `scripts/avvia.sh`, «Dopo il
+merge» e le decisioni mandano eventi alla macchina invece di scrivere menzioni.
+La guida delle fasi F0–F3 è in `docs/MACCHINA.md`.

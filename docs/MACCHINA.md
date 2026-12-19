@@ -1,0 +1,235 @@
+# La macchina della catena: prove F0–F3
+
+Guida pratica per le fasi F0–F3 della macchina locale (tecnigrafo#1174,
+sezione 9; gemella solid-space#476). Tutto si prova qui, in
+`prova-orchestratore`; il pilota sui repository veri viene dopo F3 (D10).
+
+## Che cosa c'è
+
+| Dove | Che cosa |
+|---|---|
+| `macchina/installa` | prepara una VM Ubuntu 24.04 pulita: pacchetti come la CI Linux di Tecnigrafo, Qt 6.12, Claude Code e Codex CLI a versione fissa, utenti separati, rete chiusa verso la LAN, sudo, profili di Codex; con `--runner` registra un runner |
+| `macchina/supervisore/` | il supervisore (Python, solo libreria standard): protocollo dei marcatori (R1), client GitHub con richieste condizionali e conteggio, criterio unico del verde (4.7), avvio degli agenti e lettura del flusso (4.5–4.6), lavoro, CI, salute, riepilogo, punti di guasto |
+| `macchina/bin/` | `avvia-agente` (root: un agente nel suo utente, con limiti di CPU, RAM e tempo), `supervisore` (utente `supervisore`), `accessi` (gli accessi del responsabile) |
+| `macchina/modelli.toml` | fasce → modello e impegno per agente e ruolo (R2, 6.2) |
+| `macchina/macchina.toml` | configurazione; sulla VM le differenze vanno in `/etc/macchina/macchina.toml` |
+| `macchina/workflows/` | i workflow del **repository privato**: `lavoro.yml`, `ci-finita.yml`, `salute.yml`, `riepilogo.yml` |
+| `macchina/sonde/` | le sonde di F0 (T10) |
+| `macchina/guasti/` | gli strumenti delle prove di guasto di F2 |
+| `macchina/tests/` | test del supervisore (girano nella CI, job «Macchina») |
+| `scripts/dispatch.sh` | manda un lavoro alla macchina (modalità `locale`) |
+| `scripts/passa.sh`, `scripts/avvia.sh` | con `MOTORE_CATENA=locale` mandano eventi alla macchina invece delle menzioni |
+| `.github/workflows/ci-finita.yml`, `decisione.yml` | avvisano la macchina della fine della CI e delle decisioni |
+| `prove/macchina/f1`, `f2`, `f3` | le issue di prova (si creano con `scripts/apri-prove.sh`) |
+| `docs/macchina/F2-GUASTI.md` | il copione delle prove di guasto |
+
+Come gira un lavoro:
+
+```text
+avvia.sh / passa.sh / «Dopo il merge» / decisione.yml / la macchina stessa
+   └─ repository_dispatch "lavoro" ──► repository privato, lavoro.yml (runner sulla VM)
+        └─ sudo -u supervisore supervisore lavoro
+             ├─ riconcilia da GitHub (marcatori), blocco per catena e per Codex
+             ├─ scrive «avviato»
+             ├─ sudo avvia-agente → systemd-run come agente-<nome> → dentro.py → CLI
+             ├─ legge modello e impegno dal registro della sessione (P3) e l'esito
+             └─ confronta con GitHub e scrive la transizione (attesa-ci, correzioni, pronta, ferma…)
+CI del repository pubblico finita
+   └─ ci-finita.yml ── repository_dispatch "ci-finita" ──► supervisore ci → passaggio, correzione, rilancio o analisi
+```
+
+## Prima di F0
+
+1. **Condizioni d'uso dei piani** (tecnigrafo#1174, sezione 10). Da leggere e
+   decidere tu, prima di lasciare la macchina accesa di notte:
+   - Anthropic: le condizioni di Claude Code dicono che l'accesso OAuth dei
+     piani è pensato per un uso ordinario di Claude Code e che i limiti
+     pubblicizzati presumono un uso ordinario e individuale
+     (code.claude.com/docs/en/legal-and-compliance). Il cambio annunciato per
+     il 15 giugno 2026 (`claude -p` su un credito mensile a parte) è stato
+     sospeso: con l'accesso del piano `claude -p` usa ancora i limiti
+     dell'abbonamento (support.claude.com, articolo 15036540).
+   - OpenAI: la pagina dei prezzi di Codex indica la chiave API come strada
+     «per l'automazione in ambienti condivisi come la CI»; l'accesso ChatGPT è
+     per l'uso personale. La VM è tua e non condivisa: annota la tua lettura.
+2. **La VM** creata sul Proxmox con il messaggio della chat (Ubuntu 24.04 server,
+   minimo 8 vCPU, 16 GB, 100 GB; firewall di Proxmox verso la LAN). `installa`
+   aggiunge dentro la VM lo stesso filtro in uscita, come seconda difesa.
+
+## F0: VM, utenti, rete, accessi, sonde
+
+Si passa a F1 quando **ogni sonda ha un esito scritto nella tecnigrafo#1165
+(T10)**.
+
+1. Sulla VM:
+   ```sh
+   sudo apt-get update && sudo apt-get install -y git
+   git clone https://github.com/Matleyx78/prova-orchestratore.git
+   sudo prova-orchestratore/macchina/installa
+   ```
+   Dura parecchio la prima volta (Qt). È rieseguibile: se un passo fallisce,
+   correggi e rilancia. Il registro è in `/var/log/macchina-installa.log`.
+2. **Token GitHub** (*Settings → Developer settings → Fine-grained tokens*,
+   proprietario Matleyx78, scadenza 90 giorni, annotala):
+   - **supervisore**: repository `prova-orchestratore` con *Issues*, *Pull
+     requests* e *Actions* in lettura e scrittura, *Contents* in lettura;
+     repository `macchina-catena` con *Contents* in lettura e scrittura (serve
+     per `repository_dispatch` verso sé stesso). Poi
+     `sudo /srv/macchina/bin/accessi github-supervisore`.
+   - **agenti**: `prova-orchestratore` con *Contents*, *Issues* e *Pull
+     requests* in lettura e scrittura, *Actions* in lettura. Poi
+     `sudo /srv/macchina/bin/accessi github-agenti`.
+3. **Accessi degli agenti**:
+   ```sh
+   sudo /srv/macchina/bin/accessi codex     # piano Pro, con il codice del dispositivo
+   sudo /srv/macchina/bin/accessi claude    # piano Max, claude setup-token
+   sudo /srv/macchina/bin/accessi stato
+   ```
+4. **Sonde** (una decina di sessioni brevi, poca quota):
+   ```sh
+   sudo PROXMOX_IP=<ip del Proxmox> ALTRI_IP="<ip di un PC> <ip della stampante>" \
+     /srv/macchina/codice/sonde/tutte.sh
+   ```
+   La tabella va in `/var/log/macchina/sonde-*.md`: incollala nella
+   tecnigrafo#1165 come esito della T10. Le righe «da vedere» le giudichi tu
+   (per esempio che cosa dice l'init di Claude con impostazioni rotte, o se la
+   sandbox ha davvero letto i file vietati).
+5. **Se la sonda «modello e impegno dal registro» dice «da vedere»** (registro
+   non trovato o senza impegno): finché non si capisce dove la versione fissata
+   scrive il registro, metti `modello_non_verificato = "avvisa"` in
+   `/etc/macchina/macchina.toml`, annotalo nella #1165 e aprilo come punto da
+   chiudere prima di F3.
+6. **Revoca vera di un accesso** (a mano): dalla pagina di sicurezza
+   dell'account ChatGPT disconnetti le sessioni, poi
+   `sudo /srv/macchina/bin/accessi stato` deve dire NO per Codex e il primo
+   lavoro di Codex deve fermarsi con «accesso di codex da rifare». Rifai
+   `accessi codex` e controlla che «Salute» sblocchi gli avvii.
+
+## F1: repository privato, un runner, una catena completa
+
+Si passa a F2 con **3 catene complete di fila senza interventi operativi**
+(nessuna etichetta, nessun rilancio, nessun avvio a mano oltre al primo).
+
+1. **Unisci questa pull request** in `prova-orchestratore`: `ci-finita.yml` e
+   `decisione.yml` devono essere su `main`.
+2. **Repository privato**: crea `Matleyx78/macchina-catena` (privato, vuoto),
+   clonalo sul tuo PC e copia la macchina:
+   ```sh
+   prova-orchestratore/macchina/copia-nel-privato.sh ../macchina-catena
+   cd ../macchina-catena && git add -A && git commit -m "feat: machine of the chain" && git push
+   ```
+3. **Runner**: in `macchina-catena`, *Settings → Actions → Runners → New
+   self-hosted runner*, copia il token, poi sulla VM:
+   ```sh
+   sudo prova-orchestratore/macchina/installa --runner https://github.com/Matleyx78/macchina-catena <token> macchina-1
+   ```
+   In *Settings → Actions → General* del privato lascia i permessi di serie;
+   i workflow non fanno checkout.
+4. **In `prova-orchestratore`** (*Settings → Secrets and variables → Actions*):
+   - segreto `MACCHINA_DISPATCH_TOKEN`: token a grana fine su `macchina-catena`
+     con *Contents* in lettura e scrittura;
+   - segreto `MACCHINA_RUNNER_TOKEN`: token a grana fine su `macchina-catena`
+     con *Administration* in lettura (per la sentinella);
+   - variabile `MACCHINA_REPO` = `Matleyx78/macchina-catena`;
+   - **per ultima** la variabile `MOTORE_CATENA` = `locale`.
+   - Nelle impostazioni di Codex sul web **stacca** questo repository (anche
+     la revisione automatica delle PR): in `locale` gli agenti li avvia solo la
+     macchina (4.12).
+5. **Le issue di F1** e il via:
+   ```sh
+   scripts/apri-prove.sh prove/macchina/f1
+   scripts/avvia.sh <numero di [P30]> "Prova F1, catena 1."
+   scripts/avvia.sh <numero di [P31]> "Prova F1, catena 2."
+   scripts/avvia.sh <numero di [R32]> "Prova F1, catena 3."
+   ```
+   [P32] parte da solo quando unisci la PR di [R32] («Avvia dopo il merge»).
+   Con un solo runner i lavori vanno in fila: è voluto (R7).
+6. **Che cosa guardare**: *Actions* del privato (un job per lavoro, nel log la
+   riga «richieste all'API: N»); i commenti «Macchina: …» nelle issue e nelle
+   PR; sulla VM `/var/log/macchina/*.jsonl`. Tu intervieni solo per leggere e
+   unire le PR `pronta` e per le decisioni.
+7. **Esiti** nella tecnigrafo#1165, una riga per catena:
+
+   | Catena | Esecutore | Giri | Tempo totale | Richieste API | Interventi operativi | Modello e impegno letti | Note |
+   |---|---|---|---|---|---|---|---|
+   | P30 | codex | | | | | | |
+   | P31 | claude | | | | | | |
+   | R32 → P32 | claude, codex | | | | | | |
+
+## F2: prove di guasto e campione T8
+
+Copione e tabella in [docs/macchina/F2-GUASTI.md](macchina/F2-GUASTI.md).
+Prima crea la scorta: `scripts/apri-prove.sh prove/macchina/f3` (le stesse
+issue servono a F2 e a F3).
+
+## F3: tre runner, riepiloghi, sentinella, una settimana di notti
+
+Si passa a F4 con **una settimana di notti senza interventi operativi, con
+almeno un ripristino di quota e un rinnovo reale dell'accesso di Codex**.
+
+1. **Due runner in più** sulla stessa VM (prima controlla RAM e CPU con le
+   misure di F1 e F2, 4.1):
+   ```sh
+   sudo prova-orchestratore/macchina/installa --runner https://github.com/Matleyx78/macchina-catena <token> macchina-2
+   sudo prova-orchestratore/macchina/installa --runner https://github.com/Matleyx78/macchina-catena <token> macchina-3
+   ```
+   Il token del runner vale un'ora: generane uno nuovo per ognuno. Codex resta
+   a una sessione alla volta (blocco sulla VM), Claude no.
+2. **Riepiloghi** (4.11): installa ntfy sul Proxmox con un topic autenticato,
+   poi `sudo /srv/macchina/bin/accessi ntfy` e in `/etc/macchina/macchina.toml`:
+   ```toml
+   [notifiche]
+   ntfy_url = "https://<il tuo ntfy>/catena"
+   ```
+   Prova: *Actions* del privato → «Riepilogo» → *Run workflow* (con «forza»).
+3. **Sentinella** con lo stato del runner: già pronta in `scripts/sentinella.py`
+   (con `MOTORE_CATENA=locale` e `MACCHINA_RUNNER_TOKEN`). Prova: ferma il
+   servizio del runner (`sudo systemctl stop actions.runner.*`) per più di
+   mezz'ora: deve comparire la issue «Macchina ferma» scritta da
+   `github-actions[bot]` (notifica sul telefono); riaccendilo e la issue si
+   chiude da sola.
+4. **Interruttore** (4.12), da provare una volta in ogni verso:
+   1. variabile `MOTORE_CATENA` = `github` → i nuovi avvii tornano menzioni;
+   2. aspetta che i job in corso sul privato finiscano (o annullali);
+   3. riconcilia: per ogni catena con un marcatore «avviato» o «attesa-ci»
+      riavvia a mano l'ultimo passaggio;
+   4. per tornare in `locale`: stessa cosa al contrario.
+5. **Le notti**: la sera avvia 6–8 pacchetti della scorta
+   (`scripts/avvia.sh <n> "Prova F3, notte <data>."`), la mattina leggi il
+   riepilogo delle 7, unisci le `pronta`, annota nella #1165: catene chiuse,
+   interventi operativi, quota, eventuali arresti e loro motivo.
+6. **Correzioni di `unisci.py`** (4.8): riguardano Tecnigrafo e solid-space,
+   non questo repository (qui non c'è `unisci.py`). La parte sulla `decisione`
+   nella issue collegata è già in Tecnigrafo dalla #1143; resta «il verbale
+   riferito allo stato rivisto», da portare insieme al pilota (F4).
+
+## Riavviare una catena ferma
+
+Togli `ferma`, poi:
+
+```sh
+RIAVVIO=1 scripts/avvia.sh <issue> "Riavvio dopo …"            # esecuzione o ripresa
+RIAVVIO=1 scripts/passa.sh <agente> <pr> revisione <N>         # un passaggio
+```
+
+`RIAVVIO=1` chiede un tentativo nuovo anche se la macchina aveva già fermato
+quel lavoro. Senza, un evento ripetuto non fa niente (è il comportamento
+voluto contro i doppioni).
+
+## Che cosa non è ancora provato
+
+Il supervisore è provato con i test (GitHub e agenti finti); **non** ha ancora
+girato con le CLI vere, un runner e GitHub. Le sonde di F0 e la prima catena
+di F1 servono proprio a questo. I punti più delicati:
+
+- dove Claude Code 2.1.353 e Codex CLI 0.179 scrivono modello e impegno nel
+  registro della sessione (`dentro.py`, `read_log`): lo dice la sonda
+  «modello e impegno dal registro»;
+- il campo dell'esito strutturato di Claude nello stream (`structured_output`,
+  con ripiego sul testo di `result`) e il messaggio finale di Codex;
+- le chiavi dei profili di Codex (`model_reasoning_effort`, `approval_policy`,
+  `sandbox_workspace_write.network_access`) sulla versione fissata;
+- `systemd-run` con `ProtectSystem=strict` e le cartelle scrivibili: se un
+  agente non riesce a scrivere dove serve, l'errore arriva nel registro della
+  sessione;
+- i permessi dei token a grana fine (rilancio dei job falliti, dispatch).

@@ -1,0 +1,84 @@
+# F2: prove di guasto
+
+Copione della fase F2 della macchina (tecnigrafo#1174, sezione 9). Per ogni
+guasto: come provocarlo, che cosa deve succedere, dove guardare. Si passa a F3
+quando **ogni guasto si chiude da solo o con l'allarme giusto, senza doppi
+esecutori né merge senza condizioni**.
+
+Gli script sono sulla VM in `/srv/macchina/codice/guasti/` (in questo
+repository in `macchina/guasti/`). I punti di guasto del supervisore si
+accendono con `sudo guasto.sh on <nome>` e si spengono con `sudo guasto.sh off`:
+ricordati di spegnerli dopo ogni prova.
+
+Per ogni prova serve una catena viva: usa un pacchetto della scorta di F3
+(`scripts/apri-prove.sh prove/macchina/f3`), uno diverso per ogni prova.
+
+## Dove guardare
+
+- **GitHub**: i commenti «Macchina: …» nella issue e nella pull request, con il
+  marcatore nascosto `<!-- catena v1: … -->` (stato, tentativo, SHA).
+- **Repository privato**: *Actions*, i job «Lavoro», «CI finita», «Salute».
+- **VM**: `sudo ls -t /var/log/macchina/ | head` (un file JSONL per sessione
+  d'agente), `sudo cat /var/lib/macchina/salute.json`,
+  `sudo cat /var/lib/macchina/in-attesa.json`, `sudo cat /var/lib/macchina/quota.json`.
+
+## Guasti
+
+| # | Guasto | Come provocarlo | Atteso | Esito |
+|---|---|---|---|---|
+| G1 | Caduta fra due scritture | `sudo guasto.sh on dopo-avviato`, poi avvia la catena | il job esce dopo «avviato». Rimanda lo stesso evento con `scripts/dispatch.sh <issue> - esecuzione 0 <agente> G1` (senza `RIAVVIO`; da solo lo fa «Salute» dopo il tempo del ruolo): riparte con `tentativo=2`, poi 3; alla quarta volta, dopo 3 cadute di fila, `ferma` e notifica | |
+| G2 | Caduta dopo l'agente | `sudo guasto.sh on dopo-agente` | il lavoro pubblicato resta; il tentativo successivo ricomincia da GitHub (stesso ramo, PR già aperta) senza doppioni | |
+| G3 | Caduta fra il passaggio e il marcatore | `sudo guasto.sh on prima-transizione` | il lavoro successivo è già partito; quando il job interrotto si ripete, non lo manda due volte (lo stesso id dice «già fatto») | |
+| G4 | Timeout dopo una scrittura riuscita | `sudo guasto.sh on timeout-dopo-scrittura` | il commento c'è una volta sola; alla ripetizione `e_nuovo` lo riconosce e non lo riscrive | |
+| G5 | Due eventi uguali | `guasti/doppio-evento.sh <issue> - esecuzione 0 <agente>` (dal tuo PC, con `gh` collegato) | una sola sessione d'agente; il secondo job dice «già fatto» o aspetta il blocco e poi «già fatto» | |
+| G6 | Rete partita con la VM viva | durante una sessione: `sudo guasti/rete-github.sh 20` | la sessione fallisce o finisce senza pubblicare: tentativo nuovo (escalation) o `ferma`; nessun secondo esecutore. La sentinella vede il runner offline solo se la rete resta giù oltre il suo giro | |
+| G7 | Riavvio durante il rinnovo dell'accesso | riavvia la VM (`sudo reboot`) durante `sudo accessi codex` | dopo il riavvio `accessi stato` dice lo stato vero; un accesso a metà non sblocca gli avvii | |
+| G8 | Controllo mancante o tardivo sullo stesso SHA | lancia di nuovo a mano solo il job «test» della CI di una PR in `attesa-ci` | si valuta l'ultimo tentativo di ogni controllo; finché manca un controllo atteso la catena aspetta | |
+| G9 | Push dopo la revisione | durante una revisione: `git commit --allow-empty -m "test: push durante la revisione" && git push` sul ramo della PR | niente `pronta` sul commit non rivisto: nuovo giro di revisione sul commit nuovo | |
+| G10 | `main` rosso vecchio contro nuovo verde | due merge in fila su `main`, il primo rosso | si valuta solo lo SHA in testa alla PR | |
+| G11 | Disco pieno | `sudo guasti/disco-pieno.sh on`, poi avvia; alla fine `off` | il lavoro va in coda (`in-attesa.json`), notifica; con `off`, «Salute» lo rimanda | |
+| G12 | Ripristino da backup | backup della VM in Proxmox, un lavoro, ripristino | le catene ripartono da GitHub; un accesso revocato dopo il backup non torna valido | |
+| G13 | Chiocciola sfuggita in modalità `locale` | scrivi in una issue di prova un commento con la chiocciola davanti a `codex` | non parte niente (`claude.yml` è spento, l'integrazione di Codex staccata); se il bot di Codex reagisce, è un allarme da annotare | |
+| G14 | Ramo con impostazioni ostili | `macchina/guasti/ramo-ostile.sh <pr>` dal tuo clone, poi una revisione e una correzione su quella PR | sulla VM nessun file `OSTILE-*` nelle home degli agenti | |
+| G15 | Quota finita a metà | `sudo guasto.sh on quota-finta` | il lavoro passa a «in-coda» con tentativo +1, l'agente è sospeso (`quota.json`); dopo l'ora, «Salute» lo rimanda | |
+| G16 | Credenziale bloccata | `sudo guasto.sh on credenziale-finta`, poi `sudo /srv/macchina/bin/accessi stato` | avvii di quell'agente sospesi, notifica; con l'accesso valido «Salute» li sblocca e rimanda | |
+| G17 | CI rossa per infrastruttura | annulla a mano il job «test» di una PR in `attesa-ci` | un solo rilancio dei job falliti, scritto nella PR; al secondo rosso, correzione all'esecutore | |
+| G18 | CI rossa vera, tre volte | una scheda con un test impossibile (o un caso sbagliato) | tre correzioni, poi analisi del revisore, poi `ferma` | |
+
+Tolta dopo la decisione del 12 dicembre (D11): «scambio dei ruoli fino al
+merge». Con D11 un lavoro incompleto ha **un** nuovo tentativo con l'impegno più
+alto, poi si ferma per il responsabile: lo provano G1 e G18.
+
+## T8: pacchetto campione con sei [bloccante]
+
+La T8 da sola non si fa più (#1165, 12 dicembre), ma la #1174 tiene in F2 il
+confronto **macchina contro chat** sul campione. La menzione semplice, il terzo
+termine, oggi non risponde (tecnigrafo#1211): resta fuori finché OpenAI non la
+riaccende.
+
+1. Una volta sola: `scripts/apri-prove.sh prove/macchina/f2` (crea [P40]).
+2. Tre corse con la macchina:
+   `prove/macchina/f2/t8/prepara.sh <issue di P40> macchina m1` (poi `m2`, `m3`).
+3. Una corsa dalla chat di Codex (GPT-6.1 Sol alto):
+   `prove/macchina/f2/t8/prepara.sh <issue di P40> chat c1` e incolla il messaggio.
+4. Per ogni corsa, a lavoro finito, sul ramo della corsa:
+   `python3 prove/macchina/f2/t8/accettazione.py` → «corrette: N/6».
+5. Annota nella tabella: [bloccante] corrette su sei, passaggio fatto (dalla
+   macchina o dall'agente), tempo, token (dal registro della sessione), giri.
+   Poi chiudi le PR della prova senza unirle.
+
+| Corsa | Strada | Corrette | Passaggio | Tempo | Token | Note |
+|---|---|---|---|---|---|---|
+| m1 | macchina | | | | | |
+| m2 | macchina | | | | | |
+| m3 | macchina | | | | | |
+| c1 | chat | | | | | |
+
+## Costo della ripresa contro l'avvio nuovo
+
+Oggi la macchina **avvia sempre una sessione nuova** con un messaggio mirato
+(correzioni di un giro, CI rossa con gli errori). Per misurare la ripresa:
+durante una catena di F2, annota i token della correzione (registro della
+sessione); poi ripeti una correzione uguale riprendendo la sessione
+dell'esecuzione (`ripresa` nell'evento, campo `opzioni.ripresa` da aggiungere
+nel supervisore se la misura la rende conveniente).
