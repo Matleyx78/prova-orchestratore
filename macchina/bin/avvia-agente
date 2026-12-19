@@ -22,6 +22,9 @@ if [ "${2:-}" = "--stato" ]; then
       exec runuser -u "$user" -- env HOME="/home/$user" CODEX_HOME="$state/codex" codex login status ;;
     claude)
       [ -s "$state/token" ] || { echo "token di Claude mancante" >&2; exit 1; }
+      # Single quotes on purpose: the inner shell reads the token, so it never
+      # appears in a command line (ps).
+      # shellcheck disable=SC2016
       exec runuser -u "$user" -- bash -c \
         'CLAUDE_CODE_OAUTH_TOKEN="$(cat "$1")" HOME="$2" claude auth status' _ "$state/token" "/home/$user" ;;
   esac
