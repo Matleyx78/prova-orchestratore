@@ -32,4 +32,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SOGLIA_MINUTI: ${{ inputs.soglia_minuti || '30' }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          # Machine of the chain (tecnigrafo#1174): limits by marker and runner check.
+          MOTORE_CATENA: ${{ vars.MOTORE_CATENA || 'github' }}
+          MACCHINA_REPO: ${{ vars.MACCHINA_REPO }}
+          RUNNER_TOKEN: ${{ secrets.MACCHINA_RUNNER_TOKEN }}
         run: python3 scripts/sentinella.py

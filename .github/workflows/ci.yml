@@ -31,3 +31,15 @@ jobs:
           fetch-depth: 0
       - name: Check that reference cases are not mixed with other files
         run: python3 scripts/separazione.py "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+
+  macchina:
+    name: Macchina
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test del supervisore
+        working-directory: macchina
+        run: python3 -m unittest discover -s tests -t . -v
+      - name: shellcheck degli script della macchina
+        run: shellcheck -e SC1091 macchina/installa macchina/bin/* macchina/sonde/*.sh macchina/guasti/*.sh scripts/dispatch.sh

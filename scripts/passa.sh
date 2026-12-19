@@ -37,6 +37,25 @@ case "$kind" in
     task="La CI di questa pull request non passa dopo tre tentativi: analizzala come dice AGENTS.md in \"Analisi di una CI rossa (revisore)\"." ;;
 esac
 
+# Machine of the chain (tecnigrafo#1174, R3): with MOTORE_CATENA=locale the
+# hand-overs are repository_dispatch events for the machine, never mentions.
+# An agent started by the machine (CATENA_LAVORO=1) never hands over itself.
+if [ "${CATENA_LAVORO:-}" = 1 ]; then
+  echo "avviato dalla macchina: il passaggio lo fa la macchina, niente da fare" >&2
+  exit 0
+fi
+motore="${MOTORE_CATENA:-$(GH_TOKEN="${GH_TOKEN_UTENTE:-${GH_TOKEN:-}}" gh api \
+  "repos/Matleyx78/prova-orchestratore/actions/variables/MOTORE_CATENA" --jq .value 2>/dev/null || echo github)}"
+if [ "$motore" = locale ]; then
+  issue="$(GH_TOKEN="${GH_TOKEN_UTENTE:-${GH_TOKEN:-}}" gh api "repos/Matleyx78/prova-orchestratore/pulls/$pr" \
+    --jq '.body // ""' | grep -oiE '(closes|fixes|resolves) #[0-9]+' | head -n 1 | grep -oE '[0-9]+' || true)"
+  [ -n "$issue" ] || { echo "pull request #$pr closes no issue" >&2; exit 1; }
+  opzioni='{}'
+  [ "${RIAVVIO:-}" = 1 ] && opzioni='{"riavvio": 1}'
+  exec bash "$(dirname "$0")/dispatch.sh" "$issue" "$pr" "$kind" "${round:-0}" "$agent" \
+    "passaggio con passa.sh" "$opzioni"
+fi
+
 # On a pull request, any review-like request to Codex starts its built-in
 # code review instead of an agent task. Review and analysis requests for Codex
 # therefore go to the issue the pull request closes, naming the pull request.

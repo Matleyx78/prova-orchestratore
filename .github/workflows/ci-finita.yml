@@ -1,0 +1,33 @@
+name: CI finita
+
+# With MOTORE_CATENA=locale, tell the machine of the chain that a CI run
+# finished (tecnigrafo#1174, 4.4). The machine computes the green criterion
+# and hands over: nobody waits for the CI.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+  checks: read
+  actions: read
+
+jobs:
+  manda:
+    if: vars.MOTORE_CATENA == 'locale'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Annotazioni e invio alla macchina
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MACCHINA_DISPATCH_TOKEN: ${{ secrets.MACCHINA_DISPATCH_TOKEN }}
+          MACCHINA_REPO: ${{ vars.MACCHINA_REPO }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          CONCLUSIONE: ${{ github.event.workflow_run.conclusion }}
+          EVENTO: ${{ github.event.workflow_run.event }}
+          PRS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+        run: python3 scripts/ci_finita.py
