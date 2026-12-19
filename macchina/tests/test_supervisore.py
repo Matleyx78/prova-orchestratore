@@ -1,0 +1,416 @@
+"""Tests of the supervisor with an in-memory GitHub and fake agents.
+
+Run from macchina/: python3 -m unittest discover -s tests -t .
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import pathlib
+import tempfile
+import unittest
+
+from supervisore import agenti, ci, configurazione, guasti, lavoro, protocollo, salute, stato, verde
+from tests.finto_github import FintoGitHub
+
+REPO = "Matleyx78/prova-orchestratore"
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+T0 = dt.datetime(2026, 12, 20, 0, 0, tzinfo=dt.timezone.utc)
+
+
+def cfg() -> dict:
+    data = configurazione.carica(ROOT / "macchina.toml", locale=pathlib.Path("/nonexistent"))
+    return data
+
+
+class Agente:
+    """A fake CLI session: does what the test says on the fake GitHub."""
+
+    def __init__(self, gh: FintoGitHub):
+        self.gh = gh
+        self.azioni = []  # callables, one per session, in order
+        self.lavori = []
+
+    def __call__(self, lav: agenti.Lavoro, token: str, log=None) -> agenti.Lettura:
+        self.lavori.append(lav)
+        let = agenti.Lettura(agente=lav.agente, richiesto=lav.scelta)
+        let.modello_init = lav.scelta.modello
+        let.modelli_visti = {lav.scelta.modello}
+        let.impegni_registro = {lav.scelta.impegno}
+        let.registro_letto = True
+        let.uscita = 0
+        action = self.azioni.pop(0)
+        action(let, lav)
+        return let
+
+
+class Base(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        tmp = pathlib.Path(self.tmp.name)
+        self.gh = FintoGitHub()
+        self.agente = Agente(self.gh)
+        self.notifiche = []
+        c = cfg()
+        c["percorsi"]["catene"] = str(tmp / "catene")
+        self.amb = lavoro.Ambiente(
+            gh=self.gh, cfg=c, modelli=configurazione.Modelli.da_file(ROOT / "modelli.toml"),
+            stato=stato.Stato(tmp / "stato", tmp / "blocchi"), avvia=self.agente,
+            token_agenti=lambda a: "tok", notifica=lambda t, x: self.notifiche.append((t, x)),
+            ora=lambda: T0, spazio_libero_gb=lambda p: 100.0)
+        self.gh.nuova_issue(REPO, 10, ["agente:codex", "pacchetto", "media"], "[P20] prova")
+        guasti._FIRED.clear()
+
+    def eventi(self) -> list[dict]:
+        out = [e for _, t, e in self.gh.eventi if t == "lavoro"]
+        self.gh.eventi.clear()
+        return out
+
+    def marcatori(self, n: int) -> list[protocollo.Marcatore]:
+        return protocollo.dai_commenti(self.gh.comments.get((REPO, n), []), "Matleyx78")
+
+
+class ProtocolloTest(unittest.TestCase):
+    def test_roundtrip(self) -> None:
+        m = protocollo.Marcatore(id="10-esecuzione-g0", catena=f"{REPO}#10", ruolo="esecuzione",
+                                 giro=0, agente="codex", esecutore="codex", stato="avviato", pr=20,
+                                 sha="abc1234")
+        self.assertEqual(protocollo.leggi("testo\n" + m.testo()), [m])
+
+    def test_altre_versioni_ignorate_e_v1_rotto_rifiutato(self) -> None:
+        self.assertEqual(protocollo.leggi("<!-- catena v2: id=x -->"), [])
+        with self.assertRaises(protocollo.ErroreProtocollo):
+            protocollo.leggi("<!-- catena v1: id=x catena=a/b#1 -->")
+
+    def test_e_nuovo(self) -> None:
+        m = protocollo.Marcatore(id="a", catena="a/b#1", ruolo="revisione", giro=1, agente="claude",
+                                 esecutore="codex", stato="avviato")
+        self.assertTrue(protocollo.e_nuovo(None, m))
+        self.assertFalse(protocollo.e_nuovo(m, m))
+        self.assertTrue(protocollo.e_nuovo(m, m.con(stato="concluso")))
+        self.assertFalse(protocollo.e_nuovo(m.con(stato="concluso"), m))
+        self.assertTrue(protocollo.e_nuovo(m.con(stato="concluso"), m.con(tentativo=2)))
+
+    def test_autore(self) -> None:
+        m = protocollo.Marcatore(id="a", catena="a/b#1", ruolo="revisione", giro=1, agente="claude",
+                                 esecutore="codex", stato="avviato")
+        comments = [{"body": m.testo(), "user": {"login": "altro"}}]
+        self.assertEqual(protocollo.dai_commenti(comments, "Matleyx78"), [])
+
+
+class VerdeTest(unittest.TestCase):
+    def run_(self, name, status="completed", concl="success", id_=1):
+        return {"id": id_, "name": name, "status": status, "conclusion": concl}
+
+    def test_nessun_controllo_non_e_verde(self) -> None:
+        self.assertEqual(verde.valuta("a", [], ["test"]).stato, "mancante")
+
+    def test_ultimo_tentativo(self) -> None:
+        runs = [self.run_("test", concl="failure", id_=1), self.run_("test", id_=2)]
+        self.assertEqual(verde.valuta("a", runs, ["test"]).stato, "verde")
+
+    def test_mancante_e_in_corso(self) -> None:
+        self.assertEqual(verde.valuta("a", [self.run_("test")], ["test", "sep"]).stato, "mancante")
+        self.assertEqual(verde.valuta("a", [self.run_("test", "in_progress", None)], ["test"]).stato, "in-corso")
+
+    def test_infrastruttura(self) -> None:
+        res = verde.valuta("a", [self.run_("test", concl="cancelled")], ["test"])
+        self.assertTrue(res.infrastruttura)
+        res = verde.valuta("a", [self.run_("test", concl="failure")], ["test"], ["AssertionError"])
+        self.assertFalse(res.infrastruttura)
+
+
+class LetturaTest(unittest.TestCase):
+    def test_claude(self) -> None:
+        scelta = configurazione.Scelta("claude-opus-5-5", "high", "t")
+        lines = [
+            json.dumps({"type": "macchina.versione", "versione": "Claude Code 2.1.353"}),
+            json.dumps({"type": "system", "subtype": "init", "model": "claude-opus-5-5",
+                        "permissionMode": "dontAsk", "session_id": "s1"}),
+            json.dumps({"type": "assistant", "message": {"model": "claude-opus-5-5"}}),
+            json.dumps({"type": "result", "is_error": False, "structured_output": {"stato": "finito"},
+                        "usage": {"input_tokens": 10, "output_tokens": 5}}),
+            json.dumps({"type": "macchina.registro", "letto": True, "modelli": ["claude-opus-5-5"],
+                        "impegni": ["high"], "sessione": "s1"}),
+        ]
+        let = agenti.Lettura("claude", scelta).leggi_righe(lines)
+        self.assertEqual(let.esito, {"stato": "finito"})
+        self.assertTrue(let.modello_ok())
+        self.assertTrue(let.impegno_ok())
+        self.assertIn("Claude Code 2.1.353", let.riga_modello())
+
+    def test_codex_modello_diverso_e_quota(self) -> None:
+        scelta = configurazione.Scelta("gpt-6.1-sol", "high", "t")
+        lines = [
+            json.dumps({"type": "thread.started", "thread_id": "th"}),
+            json.dumps({"type": "item.completed", "item": {"type": "agent_message",
+                                                           "text": '{"stato": "incompleto"}'}}),
+            json.dumps({"type": "turn.failed", "error": {"message": "You've hit your usage limit. Try again at 5:00 PM."}}),
+            json.dumps({"type": "macchina.registro", "letto": True, "modelli": ["gpt-5.6-sol"], "impegni": ["high"]}),
+        ]
+        let = agenti.Lettura("codex", scelta).leggi_righe(lines)
+        self.assertFalse(let.modello_ok())
+        self.assertTrue(let.quota)
+        self.assertEqual(let.sessione, "th")
+        self.assertEqual(let.esito, {"stato": "incompleto"})
+
+    def test_registro_non_letto(self) -> None:
+        let = agenti.Lettura("codex", configurazione.Scelta("gpt-6.1-sol", "high", "t"))
+        self.assertIsNone(let.modello_ok())
+        self.assertIsNone(let.impegno_ok())
+
+
+class ModelliTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.m = configurazione.Modelli.da_file(ROOT / "modelli.toml")
+
+    def test_scelte(self) -> None:
+        self.assertEqual(self.m.scegli("codex", "esecuzione", "media").impegno, "high")
+        self.assertEqual(self.m.scegli("claude", "revisione", None).impegno, "high")
+        self.assertEqual(self.m.scegli("codex", "correzioni-ci", None).modello, "gpt-6.1-sol")
+
+    def test_rifiuti(self) -> None:
+        with self.assertRaises(configurazione.ErroreConfigurazione):
+            self.m.scegli("codex", "esecuzione", None)
+        with self.assertRaises(configurazione.ErroreConfigurazione):
+            self.m.scegli("codex", "esecuzione", "media", configurazione.Scelta("", "low", "x"))
+        with self.assertRaises(configurazione.ErroreConfigurazione):
+            self.m.scegli("claude", "esecuzione", "media", configurazione.Scelta("opus", "", "x"))
+
+    def test_escalation(self) -> None:
+        self.assertEqual(self.m.un_gradino_sopra("codex", "high"), "xhigh")
+        self.assertIsNone(self.m.un_gradino_sopra("codex", "xhigh"))
+        self.assertEqual(self.m.un_gradino_sopra("claude", "medium"), "high")
+
+
+class RipristinoTest(unittest.TestCase):
+    def test_ore(self) -> None:
+        self.assertEqual(stato.ora_di_ripristino("Try again at 5:00 PM", T0).hour, 17)
+        self.assertEqual(stato.ora_di_ripristino("resets in 2 hours", T0), T0 + dt.timedelta(hours=2, minutes=5))
+        self.assertEqual(stato.ora_di_ripristino("boh", T0), T0 + dt.timedelta(hours=1))
+
+
+class CatenaTest(Base):
+    """A whole chain: execution, CI, review with blockers, corrections, ready."""
+
+    def test_catena_completa(self) -> None:
+        gh = self.gh
+
+        def esegue(let, lav):
+            self.assertEqual(lav.scelta.impegno, "high")
+            gh.nuova_pr(REPO, 20, 10, "a" * 40)
+            let.esito = {"stato": "finito", "pr": 20, "sha": "a" * 40}
+
+        def rivede(bloccanti):
+            def action(let, lav):
+                body = "Revisione di Claude\n\nGiro di revisione: %d\n\n" % (len(self.agente.lavori) // 2)
+                body += "\n".join(["[bloccante] x"] * bloccanti + ["[facoltativa] y"])
+                gh.commento_di(REPO, 20, body)
+                let.esito = {"stato": "finito", "bloccanti": bloccanti}
+            return action
+
+        def corregge(let, lav):
+            gh.push(REPO, 20, "b" * 40)
+            let.esito = {"stato": "finito", "pr": 20, "sha": "b" * 40}
+
+        self.agente.azioni = [esegue, rivede(2), corregge, rivede(0)]
+
+        # 1. execution; the CI is still running when the agent ends.
+        gh.controlli(REPO, "a" * 40, ("test", "in_progress", None))
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
+        self.assertIn("attesa CI", out)
+        self.assertEqual(self.marcatori(20)[-1].stato, "attesa-ci")
+        self.assertEqual(self.eventi(), [])
+
+        # The same event again does nothing (idempotent).
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
+        self.assertIn("già fatto", out)
+
+        # 2. CI green → review round 1 to Claude.
+        gh.controlli(REPO, "a" * 40, ("test", "completed", "success"),
+                     ("Separazione dei riferimenti", "completed", "success"))
+        ci.gestisci(self.amb, {"repo": REPO, "sha": "a" * 40, "pr": 20})
+        [ev] = self.eventi()
+        self.assertEqual((ev["ruolo"], ev["giro"], ev["agente"]), ("revisione", 1, "claude"))
+
+        # 3. review with two blockers → corrections round 1 to Codex.
+        lavoro.esegui(self.amb, ev)
+        [ev] = self.eventi()
+        self.assertEqual((ev["ruolo"], ev["giro"], ev["agente"]), ("correzioni", 1, "codex"))
+
+        # 4. corrections; CI already green when the agent ends → review 2 at once.
+        gh.controlli(REPO, "b" * 40, ("test", "completed", "success"),
+                     ("Separazione dei riferimenti", "completed", "success"))
+        lavoro.esegui(self.amb, ev)
+        [ev] = self.eventi()
+        self.assertEqual((ev["ruolo"], ev["giro"]), ("revisione", 2))
+
+        # 5. review without blockers → pronta.
+        out = lavoro.esegui(self.amb, ev)
+        self.assertIn("pronta", out)
+        self.assertIn("pronta", gh.etichette_di(REPO, 20))
+        self.assertEqual(self.eventi(), [])
+        ids = [m.id for m in self.marcatori(20) if m.stato == "concluso"]
+        self.assertIn("10-revisione-g2", ids)
+
+    def test_push_durante_la_revisione(self) -> None:
+        gh = self.gh
+        gh.nuova_pr(REPO, 20, 10, "a" * 40)
+
+        def rivede_mentre_arriva_un_push(let, lav):
+            gh.commento_di(REPO, 20, "Revisione di Claude\n\nGiro di revisione: 1\n\n[facoltativa] y")
+            gh.push(REPO, 20, "b" * 40)
+            let.esito = {"stato": "finito"}
+        self.agente.azioni = [rivede_mentre_arriva_un_push]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, 20, "revisione", 1, "claude"))
+        self.assertIn("giro 2", out)
+        self.assertNotIn("pronta", gh.etichette_di(REPO, 20))
+        [ev] = self.eventi()
+        self.assertEqual((ev["ruolo"], ev["giro"], ev["sha"]), ("revisione", 2, "b" * 40))
+
+    def test_modello_diverso_ferma(self) -> None:
+        def sbaglia(let, lav):
+            let.modelli_visti = {"gpt-5.6-sol"}
+        self.agente.azioni = [sbaglia]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
+        self.assertIn("modello diverso", out)
+        self.assertIn("ferma", self.gh.etichette_di(REPO, 10))
+
+    def test_modello_non_verificato(self) -> None:
+        shas = iter(["c" * 40, "9" * 40])
+
+        def senza_registro(let, lav):
+            let.impegni_registro = set()
+            sha = next(shas)
+            if (REPO, 20) in self.gh.issues:
+                self.gh.push(REPO, 20, sha)
+            else:
+                self.gh.nuova_pr(REPO, 20, 10, sha)
+        self.agente.azioni = [senza_registro]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
+        self.assertIn("non verificato", out)
+        # With "avvisa" the same session goes on.
+        self.amb.cfg["modello_non_verificato"] = "avvisa"
+        self.gh.togli_etichetta(REPO, 10, "ferma")
+        self.agente.azioni = [senza_registro]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex", riavvio=1))
+        self.assertIn("attesa CI", out)
+
+    def test_incompleto_escalation_poi_ferma(self) -> None:
+        def niente(let, lav):
+            let.esito = {"stato": "incompleto", "motivo": "test rossi"}
+        self.agente.azioni = [niente, niente]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
+        self.assertIn("escalation a xhigh", out)
+        [ev] = self.eventi()
+        self.assertEqual(ev["opzioni"]["impegno"], "xhigh")
+        out = lavoro.esegui(self.amb, ev)
+        self.assertIn("fermo", out)
+        self.assertEqual(self.agente.lavori[-1].scelta.impegno, "xhigh")
+        self.assertIn("ferma", self.gh.etichette_di(REPO, 10))
+        self.assertEqual(self.eventi(), [])
+
+    def test_quota_sospende_e_salute_rimanda(self) -> None:
+        def quota(let, lav):
+            let.quota = True
+            let.riavvio_quota = "5:00 PM"
+        self.agente.azioni = [quota]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
+        self.assertIn("quota", out)
+        self.assertEqual(self.marcatori(10)[-1].stato, "in-coda")
+        # Before the reset nothing starts.
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex", tentativo=2))
+        self.assertIn("sospeso", out)
+        # After the reset salute sends the job again.
+        self.amb.ora = lambda: T0 + dt.timedelta(hours=18)
+        rep = salute.controlla(self.amb, cred=None)
+        self.assertTrue(any("rimandato dalla coda" in a for a in rep["azioni"]))
+        [ev] = self.eventi()
+        self.assertEqual(ev["opzioni"]["tentativo"], 2)
+
+    def test_riprese_dopo_crash(self) -> None:
+        ev = lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex")
+        guasti_env = "dopo-avviato"
+        import os
+        os.environ["CATENA_GUASTO"] = guasti_env
+        try:
+            for _ in range(3):
+                guasti._FIRED.clear()
+                with self.assertRaises(guasti.Guasto):
+                    lavoro.esegui(self.amb, ev)
+        finally:
+            del os.environ["CATENA_GUASTO"]
+        self.assertEqual(lavoro.riprese(self.marcatori(10), "10-esecuzione-g0"), 3)
+        out = lavoro.esegui(self.amb, ev)
+        self.assertIn("fermato dopo 3 riprese", out)
+        self.assertIn("ferma", self.gh.etichette_di(REPO, 10))
+
+    def test_ruolo_sbagliato_rifiutato(self) -> None:
+        with self.assertRaises(lavoro.Rifiuto):
+            lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "claude"))
+        with self.assertRaises(lavoro.Rifiuto):
+            lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "revisione", 1, "claude"))
+
+    def test_decisione_aspetta(self) -> None:
+        self.gh.aggiungi_etichetta(REPO, 10, "decisione")
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
+        self.assertIn("decisione", out)
+        self.assertEqual(self.agente.lavori, [])
+
+
+class CiTest(Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self.gh.nuova_pr(REPO, 20, 10, "d" * 40)
+        m = protocollo.Marcatore(id="10-esecuzione-g0", catena=f"{REPO}#10", pr=20, ruolo="esecuzione",
+                                 giro=0, agente="codex", esecutore="codex", sha="d" * 40, stato="attesa-ci")
+        self.gh.commento_di(REPO, 20, m.testo())
+
+    def test_rossa_correzioni_poi_analisi(self) -> None:
+        for k in (1, 2, 3):
+            sha = f"{k}" * 40
+            self.gh.push(REPO, 20, sha)
+            m = protocollo.Marcatore(id=f"10-x-{k}", catena=f"{REPO}#10", pr=20, ruolo="correzioni-ci" if k > 1 else "esecuzione",
+                                     giro=k - 1, agente="codex", esecutore="codex", sha=sha, stato="attesa-ci")
+            self.gh.commento_di(REPO, 20, m.testo())
+            self.gh.controlli(REPO, sha, ("test", "completed", "failure"),
+                              ("Separazione dei riferimenti", "completed", "success"))
+            ci.gestisci(self.amb, {"repo": REPO, "sha": sha, "pr": 20})
+            [ev] = self.eventi()
+            self.assertEqual(ev["ruolo"], "correzioni-ci")
+            # record the correction job as the machine would
+            self.gh.commento_di(REPO, 20, protocollo.Marcatore(
+                id=protocollo.id_lavoro(10, "correzioni-ci", ev["giro"]), catena=f"{REPO}#10", pr=20,
+                ruolo="correzioni-ci", giro=ev["giro"], agente="codex", esecutore="codex",
+                stato="avviato").testo())
+        sha = "e" * 40
+        self.gh.push(REPO, 20, sha)
+        self.gh.commento_di(REPO, 20, protocollo.Marcatore(
+            id="10-correzioni-ci-g3", catena=f"{REPO}#10", pr=20, ruolo="correzioni-ci", giro=3,
+            agente="codex", esecutore="codex", sha=sha, stato="attesa-ci", tentativo=2).testo())
+        self.gh.controlli(REPO, sha, ("test", "completed", "failure"),
+                          ("Separazione dei riferimenti", "completed", "success"))
+        ci.gestisci(self.amb, {"repo": REPO, "sha": sha, "pr": 20})
+        [ev] = self.eventi()
+        self.assertEqual((ev["ruolo"], ev["agente"]), ("analisi", "claude"))
+
+    def test_rilancio_una_volta(self) -> None:
+        self.gh.controlli(REPO, "d" * 40, ("test", "completed", "cancelled"),
+                          ("Separazione dei riferimenti", "completed", "success"))
+        out = ci.gestisci(self.amb, {"repo": REPO, "sha": "d" * 40, "pr": 20})
+        self.assertIn("rilancio", out[0])
+        self.assertEqual(self.gh.rilanci, [77])
+        out = ci.gestisci(self.amb, {"repo": REPO, "sha": "d" * 40, "pr": 20})
+        self.assertIn("correzione 1", out[0])
+        self.assertEqual(self.gh.rilanci, [77])
+
+    def test_commit_superato_ignorato(self) -> None:
+        self.gh.push(REPO, 20, "f" * 40)
+        out = ci.gestisci(self.amb, {"repo": REPO, "sha": "d" * 40, "pr": 20})
+        self.assertIn("ignorato", out[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

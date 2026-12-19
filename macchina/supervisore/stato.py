@@ -1,0 +1,137 @@
+"""Local state of the machine: locks, quota, blocked credentials, waiting jobs.
+
+GitHub is the source of truth for the chains (P1). This directory only keeps
+what GitHub cannot hold: which agent is suspended for quota and until when,
+which credential is blocked, and the jobs to send again when they come back.
+Losing it costs at most a resend, never a duplicate (jobs are idempotent).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import fcntl
+import json
+import os
+import pathlib
+import re
+from typing import Iterator, Optional
+
+
+class Stato:
+    def __init__(self, cartella: pathlib.Path, blocchi: pathlib.Path):
+        self.cartella = cartella
+        self.blocchi = blocchi
+
+    def _file(self, name: str) -> pathlib.Path:
+        self.cartella.mkdir(parents=True, exist_ok=True)
+        return self.cartella / name
+
+    def _read(self, name: str, default):
+        try:
+            return json.loads(self._file(name).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return default
+
+    def _write(self, name: str, data) -> None:
+        path = self._file(name)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
+
+    # Locks: one job per chain, one Codex session at a time (R7). GitHub's
+    # concurrency groups keep only one pending job and cancel the others, so
+    # the queue is the runner's and the exclusion is a file lock here.
+
+    @contextlib.contextmanager
+    def blocco(self, nome: str, attendi: bool = True) -> Iterator[bool]:
+        self.blocchi.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", nome)
+        with open(self.blocchi / f"{safe}.lock", "w") as fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | (0 if attendi else fcntl.LOCK_NB))
+            except BlockingIOError:
+                yield False
+                return
+            try:
+                yield True
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+
+    # Quota (4.10): no reserve; at the first limit error the agent is
+    # suspended until the reset, or for one hour when the reset is unknown.
+
+    def sospendi(self, agente: str, fino: dt.datetime, motivo: str) -> None:
+        data = self._read("quota.json", {})
+        data[agente] = {"fino": fino.isoformat(), "motivo": motivo}
+        self._write("quota.json", data)
+
+    def sospeso_fino(self, agente: str, ora: dt.datetime) -> Optional[dt.datetime]:
+        entry = self._read("quota.json", {}).get(agente)
+        if not entry:
+            return None
+        until = dt.datetime.fromisoformat(entry["fino"])
+        return until if until > ora else None
+
+    def quota(self) -> dict:
+        return self._read("quota.json", {})
+
+    # Credentials (4.9): a failed renewal blocks the agent until a new login.
+
+    def blocca_credenziale(self, agente: str, motivo: str, ora: dt.datetime) -> None:
+        data = self._read("credenziali.json", {})
+        data[agente] = {"da": ora.isoformat(), "motivo": motivo}
+        self._write("credenziali.json", data)
+
+    def sblocca_credenziale(self, agente: str) -> None:
+        data = self._read("credenziali.json", {})
+        data.pop(agente, None)
+        self._write("credenziali.json", data)
+
+    def credenziale_bloccata(self, agente: str) -> Optional[dict]:
+        return self._read("credenziali.json", {}).get(agente)
+
+    # Jobs to send again (quota, credential, disk).
+
+    def metti_in_attesa(self, evento: dict, motivo: str) -> None:
+        data = self._read("in-attesa.json", [])
+        key = json.dumps(evento, sort_keys=True)
+        if all(json.dumps(e["evento"], sort_keys=True) != key for e in data):
+            data.append({"evento": evento, "motivo": motivo})
+        self._write("in-attesa.json", data)
+
+    def prendi_in_attesa(self, pronto) -> list[dict]:
+        """Remove and return the waiting jobs for which ``pronto(evento)`` is true."""
+        data = self._read("in-attesa.json", [])
+        take = [e["evento"] for e in data if pronto(e["evento"])]
+        keep = [e for e in data if not pronto(e["evento"])]
+        self._write("in-attesa.json", keep)
+        return take
+
+    def in_attesa(self) -> list[dict]:
+        return self._read("in-attesa.json", [])
+
+
+def ora_di_ripristino(testo: str, ora: dt.datetime) -> dt.datetime:
+    """Best-effort reset time from a quota message; one hour when unknown."""
+    text = testo or ""
+    m = re.search(r"(\d{1,2}):(\d{2})\s*(am|pm)?", text, re.IGNORECASE)
+    if m:
+        hour, minute = int(m.group(1)), int(m.group(2))
+        if m.group(3) and m.group(3).lower() == "pm" and hour < 12:
+            hour += 12
+        if m.group(3) and m.group(3).lower() == "am" and hour == 12:
+            hour = 0
+        if hour < 24 and minute < 60:
+            cand = ora.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if cand <= ora:
+                cand += dt.timedelta(days=1)
+            return cand
+    m = re.search(r"(\d+)\s*(minute|min|hour|hr|h\b|day)", text, re.IGNORECASE)
+    if m:
+        n = int(m.group(1))
+        unit = m.group(2).lower()
+        delta = (dt.timedelta(minutes=n) if unit.startswith("min") else
+                 dt.timedelta(days=n) if unit.startswith("day") else dt.timedelta(hours=n))
+        return ora + delta + dt.timedelta(minutes=5)
+    return ora + dt.timedelta(hours=1)

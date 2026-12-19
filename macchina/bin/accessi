@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# The owner's logins on the machine (F0). Run as root (sudo).
+#   accessi codex             login of Codex with the Pro plan (device code)
+#   accessi claude            token of Claude from `claude setup-token` (Max plan)
+#   accessi github-supervisore   paste the token of the supervisor
+#   accessi github-agenti        paste the token the agents use
+#   accessi ntfy                 paste the ntfy token
+#   accessi stato             status of every access
+# Tokens are read from the terminal without echo and never printed.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "usa: sudo $0 …" >&2; exit 2; }
+
+save() {  # save <file> <owner> <mode>
+  local file="$1" owner="$2" mode="$3" value
+  read -r -s -p "Incolla il valore (non viene mostrato) e premi Invio: " value; echo
+  [ -n "$value" ] || { echo "vuoto: niente salvato" >&2; exit 1; }
+  install -m "$mode" -o "${owner%%:*}" -g "${owner##*:}" /dev/null "$file"
+  printf '%s\n' "$value" > "$file"
+  echo "salvato in $file"
+}
+
+case "${1:-}" in
+  codex)
+    echo "Accedi con l'account del piano Pro: apri il link mostrato su un altro dispositivo."
+    runuser -u agente-codex -- env HOME=/home/agente-codex CODEX_HOME=/var/lib/agente-codex/codex \
+      codex login --device-auth
+    runuser -u agente-codex -- env HOME=/home/agente-codex CODEX_HOME=/var/lib/agente-codex/codex \
+      codex login status ;;
+  claude)
+    echo "1. Nel terminale qui sotto accedi con l'account del piano Max."
+    echo "2. Copia il token che compare (sk-ant-oat01-…), poi incollalo alla domanda successiva."
+    install -d -o agente-claude -g agente-claude -m 700 /home/agente-claude/accesso
+    runuser -u agente-claude -- env HOME=/home/agente-claude/accesso claude setup-token || true
+    rm -rf /home/agente-claude/accesso
+    save /var/lib/agente-claude/token agente-claude:agente-claude 600
+    /srv/macchina/bin/avvia-agente claude --stato ;;
+  github-supervisore)
+    echo "Token a grana fine del supervisore (vedi docs/MACCHINA.md, «Token»)."
+    save /etc/macchina/github-supervisore root:supervisore 640 ;;
+  github-agenti)
+    echo "Token a grana fine degli agenti (vedi docs/MACCHINA.md, «Token»)."
+    save /etc/macchina/github-agenti root:supervisore 640 ;;
+  ntfy)
+    save /etc/macchina/ntfy-token root:supervisore 640 ;;
+  stato)
+    for a in codex claude; do
+      printf '%s: ' "$a"
+      if out="$(/srv/macchina/bin/avvia-agente "$a" --stato 2>&1)"; then echo "ok"; else echo "NO"; fi
+      printf '  %s\n' "$out" | tail -n 3
+    done
+    for f in github-supervisore github-agenti ntfy-token; do
+      if [ -s "/etc/macchina/$f" ]; then echo "$f: presente"; else echo "$f: manca"; fi
+    done ;;
+  *)
+    sed -n '2,9p' "$0"; exit 2 ;;
+esac

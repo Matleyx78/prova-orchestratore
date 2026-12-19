@@ -1,0 +1,24 @@
+{
+  "enableAllProjectMcpServers": false,
+  "disableAllHooks": true,
+  "includeCoAuthoredBy": false,
+  "env": {
+    "BASH_DEFAULT_TIMEOUT_MS": "1800000",
+    "BASH_MAX_TIMEOUT_MS": "5400000",
+    "DISABLE_AUTOUPDATER": "1",
+    "DISABLE_TELEMETRY": "1"
+  },
+  "permissions": {
+    "deny": [
+      "Bash(scripts/passa.sh:*)",
+      "Bash(bash scripts/passa.sh:*)",
+      "Bash(scripts/ci-attendi.sh:*)",
+      "Bash(bash scripts/ci-attendi.sh:*)",
+      "Bash(sudo:*)",
+      "Bash(curl:*)",
+      "Bash(wget:*)",
+      "Read(/var/lib/**)",
+      "Read(/etc/macchina/**)"
+    ]
+  }
+}

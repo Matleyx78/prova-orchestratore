@@ -1,0 +1,29 @@
+name: Riepilogo
+
+# Summaries at 7:00 and 19:00, Rome time (4.11). The cron runs at both UTC
+# hours that can be 7 and 19 in Rome (winter and summer time): the supervisor
+# sends only at the right local hour.
+on:
+  schedule:
+    - cron: "2 5,6,17,18 * * *"
+  workflow_dispatch:
+    inputs:
+      forza:
+        description: Manda il riepilogo anche fuori orario
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  riepilogo:
+    runs-on: [self-hosted, catena]
+    timeout-minutes: 10
+    steps:
+      - name: Riepilogo
+        env:
+          FORZA: ${{ inputs.forza && '--forza' || '' }}
+        run: |
+          args=(riepilogo)
+          if [ -n "$FORZA" ]; then args+=("$FORZA"); fi
+          sudo -n -u supervisore /srv/macchina/bin/supervisore "${args[@]}"

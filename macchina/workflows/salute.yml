@@ -1,0 +1,18 @@
+name: Salute
+
+# Every 30 minutes: jobs interrupted, CI events missed, waiting jobs that can
+# start again, credentials, disk (the safety net, not the engine).
+on:
+  schedule:
+    - cron: "11,41 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  salute:
+    runs-on: [self-hosted, catena]
+    timeout-minutes: 20
+    steps:
+      - name: Controlli e riconciliazione
+        run: sudo -n -u supervisore /srv/macchina/bin/supervisore salute

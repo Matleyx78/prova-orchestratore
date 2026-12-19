@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Run one agent session. Started by bin/avvia-agente as user agente-<name>.
+
+stdin: first line the GitHub token for this job, second line the job (JSON,
+see agenti.Lavoro.descrizione). stdout: the CLI's JSON events, plus events of
+type "macchina.*" written here (version, session log, exit code, errors).
+
+Standard library only: it runs as the agent user, with the code of the
+machine read-only in /srv/macchina/codice.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import pwd
+import re
+import subprocess
+import sys
+
+CODICE = pathlib.Path(__file__).resolve().parent.parent
+CATENE = pathlib.Path(os.environ.get("CATENA_DIR_CATENE", "/srv/catene"))
+SCHEMA = CODICE / "schema" / "esito.json"
+CLAUDE_SETTINGS = CODICE / "impostazioni" / "claude.json"
+CODEX_HOME = pathlib.Path(os.environ.get("CODEX_HOME", "/var/lib/agente-codex/codex"))
+CLAUDE_TOKEN = pathlib.Path(os.environ.get("CATENA_CLAUDE_TOKEN", "/var/lib/agente-claude/token"))
+GIT_NAME = "Matleyx78"
+GIT_EMAIL = "18114626+Matleyx78@users.noreply.github.com"
+REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
+MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,60}$")
+UUID_RE = re.compile(r"^[0-9a-f-]{8,64}$")
+
+CLAUDE_TOOLS = ",".join([
+    "Read", "Edit", "Write", "Glob", "Grep",
+    "Bash(gh:*)", "Bash(git:*)", "Bash(python3:*)", "Bash(ls:*)", "Bash(cat:*)",
+    "Bash(scripts/controlla.sh:*)", "Bash(bash scripts/controlla.sh:*)",
+    "Bash(scripts/ci-errori.sh:*)", "Bash(bash scripts/ci-errori.sh:*)",
+    "Bash(cmake:*)", "Bash(ctest:*)", "Bash(ninja:*)",
+])
+
+
+def emit(kind: str, **data) -> None:
+    print(json.dumps({"type": f"macchina.{kind}", **data}), flush=True)
+
+
+def fail(message: str, code: int = 2) -> "NoReturn":  # type: ignore[name-defined]
+    emit("errore", messaggio=message)
+    emit("uscita", codice=code)
+    sys.exit(code)
+
+
+def run(args: list[str], cwd: pathlib.Path | None = None, env=None) -> None:
+    res = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True)
+    if res.returncode != 0:
+        tail = (res.stderr or res.stdout).strip().splitlines()[-3:]
+        fail(f"{' '.join(args[:3])} fallito: {' | '.join(tail)}")
+
+
+def prepare_home(token: str) -> dict:
+    home = pathlib.Path(os.environ["HOME"])
+    home.mkdir(parents=True, exist_ok=True)
+    # The token stays in the environment; git reads it through this helper.
+    (home / ".gitconfig").write_text(
+        "[user]\n"
+        f"\tname = {GIT_NAME}\n"
+        f"\temail = {GIT_EMAIL}\n"
+        "[credential \"https://github.com\"]\n"
+        "\thelper = \"!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f\"\n"
+        "[advice]\n\tdetachedHead = false\n",
+        encoding="utf-8",
+    )
+    env = dict(os.environ)
+    env.update({
+        "GH_TOKEN": token,
+        "GIT_TERMINAL_PROMPT": "0",
+        "CATENA_LAVORO": "1",          # scripts/passa.sh refuses: the machine hands over
+        "MOTORE_CATENA": "locale",
+        "CCACHE_BASEDIR": str(CATENE),
+        "CCACHE_DIR": str(CATENE / "ccache"),
+        "CCACHE_COMPILERCHECK": "content",
+    })
+    return env
+
+
+def prepare_clone(job: dict, env: dict) -> pathlib.Path:
+    agent = job["agente"]
+    clone = pathlib.Path(job["clone"]).resolve()
+    if CATENE / agent not in clone.parents:
+        fail(f"clone fuori da {CATENE / agent}: {clone}")
+    repo = job["repo"]
+    if not REPO_RE.match(repo):
+        fail(f"repository non valido: {repo!r}")
+    main = job.get("ramo_principale") or "main"
+    branch = job.get("ramo") or main
+    if not BRANCH_RE.match(branch) or not BRANCH_RE.match(main) or ".." in branch:
+        fail(f"ramo non valido: {branch!r}")
+    if not (clone / ".git").exists():
+        clone.parent.mkdir(parents=True, exist_ok=True)
+        run(["git", "clone", "--quiet", f"https://github.com/{repo}.git", str(clone)], env=env)
+    run(["git", "fetch", "--quiet", "--prune", "origin"], cwd=clone, env=env)
+    # Leftovers of an interrupted job stay in the reflog, not in the tree.
+    run(["git", "reset", "--quiet", "--hard"], cwd=clone, env=env)
+    run(["git", "clean", "-qfdx", "-e", "build/"], cwd=clone, env=env)
+    run(["git", "checkout", "--quiet", "-B", branch, f"origin/{branch}"], cwd=clone, env=env)
+    if (clone / ".gitmodules").exists() and "third_party/solid-space" in (clone / ".gitmodules").read_text():
+        run(["git", "submodule", "update", "--quiet", "--init", "third_party/solid-space"], cwd=clone, env=env)
+    return clone
+
+
+def version(cmd: list[str], env: dict) -> str:
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=30).stdout
+        return out.strip().splitlines()[0] if out.strip() else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def claude_argv(job: dict) -> list[str]:
+    schema = json.dumps(json.loads(SCHEMA.read_text(encoding="utf-8")))
+    argv = ["claude", "-p", "-",
+            "--model", job["modello"], "--effort", job["impegno"],
+            "--output-format", "stream-json", "--verbose",
+            "--permission-mode", "dontAsk", "--allowedTools", CLAUDE_TOOLS,
+            "--setting-sources", "user", "--settings", str(CLAUDE_SETTINGS),
+            "--strict-mcp-config", "--json-schema", schema]
+    if job.get("ripresa"):
+        argv += ["--resume", job["ripresa"]]
+    else:
+        argv += ["--session-id", job["sessione"]]
+    return argv
+
+
+def codex_argv(job: dict, clone: pathlib.Path) -> list[str]:
+    # Model on the command line, effort and sandbox in a profile file written
+    # by installa ($CODEX_HOME/catena-<effort>.config.toml): -c is deprecated.
+    profile = f"catena-{job['impegno']}"
+    if not (CODEX_HOME / f"{profile}.config.toml").exists():
+        fail(f"profilo di Codex mancante: {profile}")
+    if job.get("ripresa"):
+        return ["codex", "exec", "resume", job["ripresa"], "-m", job["modello"],
+                "--json", "--output-schema", str(SCHEMA), "--ignore-rules", "-"]
+    return ["codex", "exec", "-m", job["modello"], "-p", profile,
+            "--sandbox", "workspace-write", "--json", "--output-schema", str(SCHEMA),
+            "--ignore-rules", "-C", str(clone), "-"]
+
+
+def _find_keys(obj, keys: set, out: dict) -> None:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in keys and isinstance(v, str) and v:
+                out.setdefault(k, set()).add(v)
+            else:
+                _find_keys(v, keys, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            _find_keys(v, keys, out)
+
+
+def read_log(agent: str, session: str) -> dict:
+    """Model and effort recorded by the CLI for this session (P3)."""
+    if agent == "claude":
+        base = pathlib.Path(os.environ["HOME"]) / ".claude"
+        files = list(base.glob(f"projects/**/{session}.jsonl")) if session else []
+    else:
+        base = CODEX_HOME / "sessions"
+        files = [p for p in base.glob("**/*.jsonl") if session and session in p.name]
+    found: dict[str, set] = {}
+    for path in files:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if agent == "codex" and record.get("type") != "turn_context":
+                continue
+            _find_keys(record, {"model", "effort", "reasoning_effort", "model_reasoning_effort"}, found)
+    efforts = set()
+    for key in ("effort", "reasoning_effort", "model_reasoning_effort"):
+        efforts |= found.get(key, set())
+    return {"letto": bool(files), "file": [str(p) for p in files],
+            "modelli": sorted(found.get("model", set())), "impegni": sorted(efforts)}
+
+
+def main() -> int:
+    agent = sys.argv[1] if len(sys.argv) > 1 else ""
+    if agent not in ("claude", "codex"):
+        fail("agente sconosciuto")
+    if pwd.getpwuid(os.getuid()).pw_name != f"agente-{agent}":
+        fail("utente sbagliato per questo agente")
+    token = sys.stdin.readline().strip()
+    try:
+        job = json.loads(sys.stdin.readline())
+    except json.JSONDecodeError:
+        fail("descrizione del lavoro non leggibile")
+    if job.get("agente") != agent:
+        fail("la descrizione è per un altro agente")
+    if not MODEL_RE.match(job.get("modello", "")) or not UUID_RE.match(job.get("sessione", "")):
+        fail("modello o sessione non validi")
+    env = prepare_home(token)
+    clone = prepare_clone(job, env)
+
+    if agent == "claude":
+        if not CLAUDE_TOKEN.exists():
+            fail("token di Claude mancante: lancia claude setup-token (installa, passo accessi)")
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = CLAUDE_TOKEN.read_text(encoding="utf-8").strip()
+        emit("versione", versione="Claude Code " + version(["claude", "--version"], env))
+        argv = claude_argv(job)
+    else:
+        env["CODEX_HOME"] = str(CODEX_HOME)
+        emit("versione", versione=version(["codex", "--version"], env))
+        argv = codex_argv(job, clone)
+
+    session = job.get("ripresa") or job["sessione"]
+    proc = subprocess.Popen(argv, cwd=clone, env=env, stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    assert proc.stdin and proc.stdout
+    proc.stdin.write(job["prompt"])
+    proc.stdin.close()
+    for line in proc.stdout:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        if agent == "codex" and '"thread.started"' in line:
+            try:
+                session = json.loads(line).get("thread_id") or session
+            except json.JSONDecodeError:
+                pass
+    code = proc.wait()
+    emit("registro", sessione=session, **read_log(agent, session))
+    emit("uscita", codice=code)
+    return 0 if code == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
