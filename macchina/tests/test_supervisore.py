@@ -11,7 +11,7 @@ import pathlib
 import tempfile
 import unittest
 
-from supervisore import agenti, ci, configurazione, guasti, lavoro, protocollo, salute, stato, verde
+from supervisore import agenti, catena, ci, configurazione, guasti, lavoro, protocollo, salute, stato, verde
 from tests.finto_github import FintoGitHub
 
 REPO = "Matleyx78/prova-orchestratore"
@@ -162,6 +162,52 @@ class LetturaTest(unittest.TestCase):
         self.assertIsNone(let.impegno_ok())
 
 
+REVISIONE_PULITA = """Revisione di claude
+
+Giro di revisione: 1
+
+Modello e impegno: claude-opus-5-5, impegno high.
+
+**Che cosa ho controllato**
+
+- File toccati: solo `src/roman.py` e `tests/test_roman.py`.
+- In locale i test passano: 19 test, 5 saltati.
+
+**Segnalazioni**
+
+1. [facoltativa] `src/roman.py`: la tabella `symbols` viene ricreata a ogni chiamata.
+
+**Esito**: nessuna [bloccante] e nessuna [decisione]. Metto l'etichetta `pronta`.
+"""
+
+
+class ClassiTest(unittest.TestCase):
+    """Only a line that starts with its class is a finding (AGENTS.md)."""
+
+    def test_classi_nominate_nel_testo_non_contano(self) -> None:
+        # The review of PR #99 stopped its chain: «nessuna [bloccante] e
+        # nessuna [decisione]» was read as one blocker and one decision.
+        self.assertEqual(catena.conta_classi(REVISIONE_PULITA),
+                         {"bloccante": 0, "decisione": 0, "facoltativa": 1})
+        testo = ("Non ci sono segnalazioni [bloccante].\nLa [bloccante] del giro 1 è chiusa.\n"
+                 "Ci sono [decisione] aperte? No.")
+        self.assertEqual(catena.conta_classi(testo),
+                         {"bloccante": 0, "decisione": 0, "facoltativa": 0})
+
+    def test_forme_delle_segnalazioni(self) -> None:
+        testo = "\n".join([
+            "[bloccante] manca un test",
+            "- **[bloccante]** il caso 0 non è gestito",
+            "  * [Decisione] serve una scelta",
+            "2) [facoltativa] un nome migliore",
+            "### [decisione] limite superiore",
+            "__[facoltativa]__ un commento",
+        ])
+        self.assertEqual(catena.conta_classi(testo),
+                         {"bloccante": 2, "decisione": 2, "facoltativa": 2})
+        self.assertEqual(catena.conta_classi(""), {"bloccante": 0, "decisione": 0, "facoltativa": 0})
+
+
 class ModelliTest(unittest.TestCase):
     def setUp(self) -> None:
         self.m = configurazione.Modelli.da_file(ROOT / "modelli.toml")
@@ -254,6 +300,21 @@ class CatenaTest(Base):
         self.assertEqual(self.eventi(), [])
         ids = [m.id for m in self.marcatori(20) if m.stato == "concluso"]
         self.assertIn("10-revisione-g2", ids)
+
+    def test_revisione_pulita_che_nomina_le_classi(self) -> None:
+        gh = self.gh
+        gh.nuova_pr(REPO, 20, 10, "a" * 40)
+
+        def rivede(let, lav):
+            gh.commento_di(REPO, 20, REVISIONE_PULITA)
+            let.esito = {"stato": "finito"}
+        self.agente.azioni = [rivede]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, 20, "revisione", 1, "claude"))
+        self.assertIn("pronta", out)
+        self.assertIn("pronta", gh.etichette_di(REPO, 20))
+        self.assertNotIn("decisione", gh.etichette_di(REPO, 20))
+        self.assertNotIn("decisione", gh.etichette_di(REPO, 10))
+        self.assertEqual(self.eventi(), [])
 
     def test_push_durante_la_revisione(self) -> None:
         gh = self.gh
