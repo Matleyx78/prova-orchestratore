@@ -69,6 +69,21 @@ class FintoGitHub:
             if item is None or (m.group(2) == "pulls" and "head" not in item):
                 raise ErroreGitHub(404, "not found", path)
             return item
+        m = re.match(r"/repos/([^/]+/[^/]+)/issues$", path)
+        if m and method == "POST":
+            n = 1 + max([k[1] for k in self.issues if k[0] == m.group(1)] or [0])
+            item = self.nuova_issue(m.group(1), n, body.get("labels", []), body["title"])
+            item["body"] = body.get("body", "")
+            return item
+        m = re.match(r"/repos/([^/]+/[^/]+)/issues/(\d+)$", path)
+        if m and method == "PATCH":
+            item = self.issues[(m.group(1), int(m.group(2)))]
+            item.update(body)
+            self.modifiche = getattr(self, "modifiche", 0) + 1
+            return item
+        m = re.match(r"/repos/([^/]+/[^/]+)/actions/runs\?status=(\w+)", path)
+        if m:
+            return {"total_count": self.runner.get(m.group(2), 0) if hasattr(self, "runner") else 0}
         m = re.match(r"/repos/([^/]+/[^/]+)/issues/(\d+)/labels$", path)
         if m:
             item = self.issues[(m.group(1), int(m.group(2)))]

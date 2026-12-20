@@ -79,10 +79,10 @@ def conta_classi(testo: str) -> dict:
     return counts
 
 
-def pr_della_issue(gh: GitHub, repo: str, issue: int) -> Optional[dict]:
+def pr_della_issue(gh: GitHub, repo: str, issue: int, aperte: Optional[list] = None) -> Optional[dict]:
     """The open pull request that closes the issue (the newest if several)."""
     found = None
-    for pr in gh.pages(f"/repos/{repo}/pulls?state=open"):
+    for pr in (aperte if aperte is not None else gh.pages(f"/repos/{repo}/pulls?state=open")):
         if any(int(n) == issue for n in CLOSES.findall(pr.get("body") or "")):
             if found is None or pr["number"] > found["number"]:
                 found = pr
@@ -94,12 +94,13 @@ def issue_della_pr(pr: dict) -> Optional[int]:
     return int(numbers[0]) if numbers else None
 
 
-def leggi(gh: GitHub, repo: str, issue: int, autore: str, pr: Optional[int] = None) -> Catena:
+def leggi(gh: GitHub, repo: str, issue: int, autore: str, pr: Optional[int] = None,
+          aperte: Optional[list] = None) -> Catena:
     data = gh.call("GET", f"/repos/{repo}/issues/{issue}")
     labels = {l["name"] for l in data.get("labels", [])}
     agents = [l.split(":", 1)[1] for l in labels if l.startswith("agente:")]
     executor = agents[0] if len(agents) == 1 and agents[0] in ("claude", "codex") else None
-    pr_data = gh.call("GET", f"/repos/{repo}/pulls/{pr}") if pr else pr_della_issue(gh, repo, issue)
+    pr_data = gh.call("GET", f"/repos/{repo}/pulls/{pr}") if pr else pr_della_issue(gh, repo, issue, aperte)
     c_issue = gh.commenti(repo, issue)
     c_pr = gh.commenti(repo, pr_data["number"]) if pr_data else []
     markers = protocollo.dai_commenti(

@@ -20,6 +20,8 @@ sezione 9; gemella solid-space#476). Tutto si prova qui, in
 | `scripts/dispatch.sh` | manda un lavoro alla macchina (modalità `locale`) |
 | `scripts/passa.sh`, `scripts/avvia.sh` | con `MOTORE_CATENA=locale` mandano eventi alla macchina invece delle menzioni |
 | `.github/workflows/ci-finita.yml`, `decisione.yml` | avvisano la macchina della fine della CI e delle decisioni |
+| `.github/workflows/riavvia.yml`, `scripts/riavvia.py` | un tuo commento `/riavvia` nella issue fa ripartire una catena ferma (anche dal telefono) |
+| issue «Stato della macchina» (in `macchina-catena`) | chi lavora su cosa e da quanto, la coda, che cosa aspetta te, quota e accessi: la riscrive la macchina (`supervisore/vetrina.py`) |
 | `prove/macchina/f1`, `f2`, `f3` | le issue di prova (si creano con `scripts/apri-prove.sh`) |
 | `docs/macchina/F2-GUASTI.md` | il copione delle prove di guasto |
 
@@ -73,8 +75,9 @@ Si passa a F1 quando **ogni sonda ha un esito scritto nella tecnigrafo#1165
    proprietario Matleyx78, scadenza 90 giorni, annotala):
    - **supervisore**: repository `prova-orchestratore` con *Issues*, *Pull
      requests* e *Actions* in lettura e scrittura, *Contents* in lettura;
-     repository `macchina-catena` con *Contents* in lettura e scrittura (serve
-     per `repository_dispatch` verso sé stesso). Poi
+     repository `macchina-catena` con *Contents* e *Issues* in lettura e
+     scrittura (il `repository_dispatch` verso sé stesso e la issue «Stato
+     della macchina») e *Actions* in lettura (la coda dei runner). Poi
      `sudo /srv/macchina/bin/accessi github-supervisore`.
    - **agenti**: `prova-orchestratore` con *Contents*, *Issues* e *Pull
      requests* in lettura e scrittura, *Actions* in lettura. Poi
@@ -151,11 +154,15 @@ Si passa a F2 con **3 catene complete di fila senza interventi operativi**
    ```
    [P32] parte da solo quando unisci la PR di [R32] («Avvia dopo il merge»).
    Con un solo runner i lavori vanno in fila: è voluto (R7).
-6. **Che cosa guardare**: *Actions* del privato (un job per lavoro, nel log la
+6. **Stato del momento**: dopo il primo lavoro, in `macchina-catena` compare
+   la issue «Stato della macchina»: fissala in alto (*Pin issue*). Per
+   crearla subito: `sudo -u supervisore /srv/macchina/bin/supervisore stato`.
+   Dal telefono, nell'app GitHub, è il posto dove guardare chi lavora su cosa.
+7. **Che cosa guardare**: *Actions* del privato (un job per lavoro, nel log la
    riga «richieste all'API: N»); i commenti «Macchina: …» nelle issue e nelle
    PR; sulla VM `/var/log/macchina/*.jsonl`. Tu intervieni solo per leggere e
    unire le PR `pronta` e per le decisioni.
-7. **Esiti** nella tecnigrafo#1165, una riga per catena:
+8. **Esiti** nella tecnigrafo#1165, una riga per catena:
 
    | Catena | Esecutore | Giri | Tempo totale | Richieste API | Interventi operativi | Modello e impegno letti | Note |
    |---|---|---|---|---|---|---|---|
@@ -212,7 +219,14 @@ almeno un ripristino di quota e un rinnovo reale dell'accesso di Codex**.
 
 ## Riavviare una catena ferma
 
-Togli `ferma`, poi:
+Dal telefono o dal PC: scrivi nella issue (o nella sua pull request) un
+commento che comincia con `/riavvia`, eventualmente seguito dal motivo. Il
+workflow «Riavvia» toglie `ferma`, rimanda alla macchina l'ultimo lavoro come
+tentativo nuovo (o fa rivalutare la CI, se la catena la stava aspettando) e
+risponde con un commento che dice che cosa ha mandato. Con una `decisione`
+aperta non fa niente: serve il commento «Decisione del responsabile».
+
+Dal PC, in alternativa, togli `ferma` e poi:
 
 ```sh
 RIAVVIO=1 scripts/avvia.sh <issue> "Riavvio dopo …"            # esecuzione o ripresa

@@ -18,6 +18,7 @@ import pwd
 import re
 import subprocess
 import sys
+from typing import NoReturn
 
 CODICE = pathlib.Path(__file__).resolve().parent.parent
 CATENE = pathlib.Path(os.environ.get("CATENA_DIR_CATENE", "/srv/catene"))
@@ -45,7 +46,7 @@ def emit(kind: str, **data) -> None:
     print(json.dumps({"type": f"macchina.{kind}", **data}), flush=True)
 
 
-def fail(message: str, code: int = 2) -> "NoReturn":  # type: ignore[name-defined]
+def fail(message: str, code: int = 2) -> NoReturn:
     emit("errore", messaggio=message)
     emit("uscita", codice=code)
     sys.exit(code)
