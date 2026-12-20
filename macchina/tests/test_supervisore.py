@@ -238,6 +238,26 @@ class RipristinoTest(unittest.TestCase):
         self.assertEqual(stato.ora_di_ripristino("boh", T0), T0 + dt.timedelta(hours=1))
 
 
+class CodaTest(unittest.TestCase):
+    def test_la_coda_aspetta_il_blocco(self) -> None:
+        # A job and the salute timer write the queue at the same time: the
+        # second waits for the first, so no job is lost in between.
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            st = stato.Stato(pathlib.Path(tmp) / "stato", pathlib.Path(tmp) / "blocchi")
+            st.metti_in_attesa({"issue": 1}, "quota")
+            with st.blocco("in-attesa"):
+                t = threading.Thread(target=st.metti_in_attesa, args=({"issue": 2}, "quota"))
+                t.start()
+                t.join(0.3)
+                self.assertTrue(t.is_alive())
+                self.assertEqual(len(st.in_attesa()), 1)
+            t.join(5)
+            self.assertFalse(t.is_alive())
+            self.assertEqual(st.prendi_in_attesa(lambda ev: ev["issue"] == 1), [{"issue": 1}])
+            self.assertEqual([e["evento"] for e in st.in_attesa()], [{"issue": 2}])
+
+
 class CatenaTest(Base):
     """A whole chain: execution, CI, review with blockers, corrections, ready."""
 

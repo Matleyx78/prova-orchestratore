@@ -1,10 +1,11 @@
 name: Salute
 
-# Every 30 minutes: jobs interrupted, CI events missed, waiting jobs that can
-# start again, credentials, disk (the safety net, not the engine).
+# Jobs interrupted, CI events missed, waiting jobs that can start again,
+# credentials, disk (the safety net, not the engine). Every 30 minutes it runs
+# on the VM (timer macchina-salute, installed by installa): GitHub's cron
+# skipped it for hours. Here only by hand:
+#   gh workflow run salute.yml -R Matleyx78/macchina-catena
 on:
-  schedule:
-    - cron: "11,41 * * * *"
   workflow_dispatch:
 
 permissions: {}
