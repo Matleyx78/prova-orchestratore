@@ -13,7 +13,12 @@ CLOSES = re.compile(r"(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
 GIRO = re.compile(r"Giro di revisione:\s*(\d+)")
 REVIEW = re.compile(r"^\s*\**\s*Revisione di (Claude|Codex)", re.IGNORECASE | re.MULTILINE)
 ANALYSIS = re.compile(r"^\s*\**\s*Analisi di (Claude|Codex)", re.IGNORECASE | re.MULTILINE)
-CLASS = re.compile(r"\[(bloccante|decisione|facoltativa)\]", re.IGNORECASE)
+# A finding starts its line with its class (AGENTS.md), after an optional
+# heading, list marker or bold: "[bloccante] x", "- **[bloccante]** x",
+# "1. [facoltativa] x". A class named inside a sentence ("nessuna
+# [bloccante]") is not a finding.
+CLASS = re.compile(r"^[ \t]*(?:#{1,6}[ \t]+)?(?:(?:[-*+]|\d+[.)])[ \t]+)?(?:\*\*|__)?"
+                   r"\[(bloccante|decisione|facoltativa)\]", re.IGNORECASE | re.MULTILINE)
 
 
 def altro(agente: str) -> str:
