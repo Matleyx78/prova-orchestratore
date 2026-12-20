@@ -1,0 +1,8 @@
+# R32: reference cases for luhn_valid (P32), waiting for the package.
+R32-visa-test.json #80
+R32-wikipedia.json #80
+R32-mastercard-test.json #80
+R32-wikipedia-cifra-errata.json #80
+R32-visa-ultima-cifra-errata.json #80
+R32-trattini.json #80
+R32-una-cifra.json #80
