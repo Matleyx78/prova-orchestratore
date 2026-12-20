@@ -10,8 +10,10 @@ The result goes to /var/lib/macchina/salute.json for the summaries.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import pathlib
+import re
 import subprocess
 from typing import Callable, Optional
 
@@ -19,12 +21,36 @@ from . import ci, panoramica
 from .lavoro import Ambiente, evento
 
 
+_SALVATO = re.compile(r"^accesso salvato: (\S+)$", re.MULTILINE)
+
+
 def credenziali(comando: Callable[[str], tuple[int, str]]) -> dict:
     out = {}
     for agent in ("claude", "codex"):
         code, text = comando(agent)
-        out[agent] = {"ok": code == 0, "testo": text.strip()[-300:]}
+        match = _SALVATO.search(text)
+        out[agent] = {"ok": code == 0, "testo": text.strip()[-300:],
+                      "salvato": match.group(1) if match else None}
     return out
+
+
+def _istante(testo: Optional[str]) -> Optional[dt.datetime]:
+    try:
+        return dt.datetime.fromisoformat(testo.replace("Z", "+00:00")) if testo else None
+    except ValueError:
+        return None
+
+
+def accesso_rifatto(info: dict, blocco: dict) -> bool:
+    """A blocked credential comes back only with a login saved after the block.
+
+    The CLI status reads the local file: with a token revoked on the server it
+    still says "ok" (F2, 20/12/2026), and unblocking on that alone loses one
+    session every hour. accessi codex|claude rewrites the file; a revoked token
+    leaves it as it was (4.9: blocked until a new login).
+    """
+    salvato, da = _istante(info.get("salvato")), _istante(blocco.get("da"))
+    return bool(info.get("ok") and salvato and da and salvato > da)
 
 
 def stato_credenziale(agent: str) -> tuple[int, str]:
@@ -71,9 +97,15 @@ def controlla(amb: Ambiente, cred: Optional[Callable[[str], tuple[int, str]]] = 
     if cred is not None:
         report["credenziali"] = credenziali(cred)
         for agent, info in report["credenziali"].items():
-            if info["ok"] and amb.stato.credenziale_bloccata(agent):
+            blocco = amb.stato.credenziale_bloccata(agent)
+            if blocco and accesso_rifatto(info, blocco):
                 amb.stato.sblocca_credenziale(agent)
                 report["azioni"].append(f"credenziale di {agent} di nuovo valida")
+            elif blocco:
+                info["ok"] = False
+                report["azioni"].append(f"credenziale di {agent} ancora bloccata: accesso non rifatto dopo il blocco")
+                amb.notifica("Accesso da rifare", f"{agent}: bloccato dal {blocco['da'][:16]}, "
+                             f"rifai `sudo /srv/macchina/bin/accessi {agent}`")
             elif not info["ok"]:
                 amb.notifica("Accesso da rifare", f"{agent}: {info['testo'][-120:]}")
     catene_dir = pathlib.Path(amb.cfg["percorsi"]["catene"])

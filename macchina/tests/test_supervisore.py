@@ -411,6 +411,45 @@ class CatenaTest(Base):
         [ev] = self.eventi()
         self.assertEqual(ev["opzioni"]["tentativo"], 2)
 
+    def test_credenziale_sblocca_solo_con_accesso_rifatto(self) -> None:
+        # F2, 20/12/2026: a token revoked on the server still gives "ok" from
+        # the CLI status; only a login saved after the block unblocks.
+        def revocato(let, lav):
+            let.credenziale = True
+            let.errori = ["refresh token was revoked"]
+        self.agente.azioni = [revocato, revocato]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
+        self.assertIn("credenziale", out)
+        self.assertTrue(self.amb.stato.credenziale_bloccata("codex"))
+        self.assertEqual(self.marcatori(10)[-1].stato, "in-coda")
+        self.assertEqual(self.marcatori(10)[-1].tentativo, 2)
+
+        def stato(salvato):
+            return lambda agent: (0, f"Logged in using ChatGPT\naccesso salvato: {salvato}\n")
+        self.amb.ora = lambda: T0 + dt.timedelta(hours=1)
+        # Same file as before the block: still blocked, nothing sent, alarm.
+        rep = salute.controlla(self.amb, cred=stato("2026-12-19T23:00:00Z"))
+        self.assertTrue(self.amb.stato.credenziale_bloccata("codex"))
+        self.assertFalse(rep["credenziali"]["codex"]["ok"])
+        self.assertTrue(any("ancora bloccata" in a for a in rep["azioni"]))
+        self.assertTrue(any(t == "Accesso da rifare" for t, _ in self.notifiche))
+        self.assertEqual(self.eventi(), [])
+        # No date at all (an older avvia-agente): still blocked.
+        salute.controlla(self.amb, cred=lambda agent: (0, "Logged in using ChatGPT"))
+        self.assertTrue(self.amb.stato.credenziale_bloccata("codex"))
+        # A new login: unblocked; the next round sends the job again.
+        rep = salute.controlla(self.amb, cred=stato("2026-12-20T00:30:00Z"))
+        self.assertFalse(self.amb.stato.credenziale_bloccata("codex"))
+        self.assertTrue(any("di nuovo valida" in a for a in rep["azioni"]))
+        salute.controlla(self.amb, cred=stato("2026-12-20T00:30:00Z"))
+        [ev] = self.eventi()
+        self.assertEqual(ev["opzioni"]["tentativo"], 2)
+        # The job from the queue runs as attempt 2, not 3 (it skipped one).
+        lavoro.esegui(self.amb, ev)
+        avviati = [m.tentativo for m in self.marcatori(10) if m.stato == "avviato"]
+        self.assertEqual(avviati, [1, 2])
+        self.assertEqual(self.marcatori(10)[-1].tentativo, 3)
+
     def test_riprese_dopo_crash(self) -> None:
         ev = lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex")
         guasti_env = "dopo-avviato"

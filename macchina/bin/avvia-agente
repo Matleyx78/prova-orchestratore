@@ -16,18 +16,27 @@ user="agente-$agent"
 code=/srv/macchina/codice
 state="/var/lib/$user"
 
+# The status of the CLI reads only the local file: a token revoked on the
+# server still says "ok" (F2, 20/12/2026). The last line gives the time the
+# login was saved (the file's date, never its content): salute unblocks a
+# blocked agent only after a login newer than the block.
 if [ "${2:-}" = "--stato" ]; then
+  rc=0
   case "$agent" in
     codex)
-      exec runuser -u "$user" -- env HOME="/home/$user" CODEX_HOME="$state/codex" codex login status ;;
+      file="$state/codex/auth.json"
+      runuser -u "$user" -- env HOME="/home/$user" CODEX_HOME="$state/codex" codex login status || rc=$? ;;
     claude)
-      [ -s "$state/token" ] || { echo "token di Claude mancante" >&2; exit 1; }
+      file="$state/token"
+      [ -s "$file" ] || { echo "token di Claude mancante" >&2; exit 1; }
       # Single quotes on purpose: the inner shell reads the token, so it never
       # appears in a command line (ps).
       # shellcheck disable=SC2016
-      exec runuser -u "$user" -- bash -c \
-        'CLAUDE_CODE_OAUTH_TOKEN="$(cat "$1")" HOME="$2" claude auth status' _ "$state/token" "/home/$user" ;;
+      runuser -u "$user" -- bash -c \
+        'CLAUDE_CODE_OAUTH_TOKEN="$(cat "$1")" HOME="$2" claude auth status' _ "$file" "/home/$user" || rc=$? ;;
   esac
+  if [ -e "$file" ]; then echo "accesso salvato: $(date -u -r "$file" +%FT%TZ)"; fi
+  exit "$rc"
 fi
 
 cpu="${2:-}" mem="${3:-}" secs="${4:-}"

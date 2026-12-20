@@ -141,10 +141,13 @@ Si passa a F1 quando **ogni sonda ha un esito scritto nella tecnigrafo#1165
    chiudere prima di F3.
 6. **Revoca vera di un accesso** (a mano; serve il runner di F1, quindi si fa
    dopo la notte 0, insieme a G7 e G16: F2-GUASTI.md, seduta A): dalla pagina di sicurezza
-   dell'account ChatGPT disconnetti le sessioni, poi
-   `sudo /srv/macchina/bin/accessi stato` deve dire NO per Codex e il primo
-   lavoro di Codex deve fermarsi con «accesso di codex da rifare». Rifai
-   `accessi codex` e controlla che «Salute» sblocchi gli avvii.
+   dell'account ChatGPT disconnetti le sessioni, poi il primo lavoro di Codex
+   deve fermarsi con «accesso di codex da rifare». `accessi stato` invece dice
+   ancora «ok»: `codex login status` legge solo il file locale, e il token
+   revocato si vede solo dal server (fatto il 20/12/2026). Per questo «Salute»
+   sblocca un agente solo con un accesso salvato **dopo** il blocco (riga
+   «accesso salvato:» di `accessi stato`). Rifai `accessi codex` e controlla
+   che «Salute» sblocchi gli avvii e rimandi il lavoro in coda.
 
 ## F1: repository privato, un runner, una catena completa
 
