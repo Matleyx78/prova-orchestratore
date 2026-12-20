@@ -5,7 +5,8 @@
 #   accessi github-supervisore   paste the token of the supervisor
 #   accessi github-agenti        paste the token the agents use
 #   accessi ntfy                 paste the ntfy token
-#   accessi stato             status of every access
+#   accessi stato             status of every access (also for the group
+#                             osservatori, through sudoers, without password)
 # Tokens are read from the terminal without echo and never printed.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "usa: sudo $0 …" >&2; exit 2; }
@@ -52,5 +53,5 @@ case "${1:-}" in
       if [ -s "/etc/macchina/$f" ]; then echo "$f: presente"; else echo "$f: manca"; fi
     done ;;
   *)
-    sed -n '2,9p' "$0"; exit 2 ;;
+    sed -n '2,10p' "$0"; exit 2 ;;
 esac

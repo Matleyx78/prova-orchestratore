@@ -47,3 +47,7 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends nftables
           sudo bash macchina/tests/installa-nft.sh
+      - name: Gruppo osservatori di installa (permessi veri, come root)
+        run: |
+          sudo apt-get install -y --no-install-recommends acl
+          sudo bash macchina/tests/installa-osservatori.sh

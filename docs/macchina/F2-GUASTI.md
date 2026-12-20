@@ -18,9 +18,13 @@ Per ogni prova serve una catena viva: usa un pacchetto della scorta di F3
 - **GitHub**: i commenti «Macchina: …» nella issue e nella pull request, con il
   marcatore nascosto `<!-- catena v1: … -->` (stato, tentativo, SHA).
 - **Repository privato**: *Actions*, i job «Lavoro», «CI finita», «Salute».
-- **VM**: `sudo ls -t /var/log/macchina/ | head` (un file JSONL per sessione
-  d'agente), `sudo cat /var/lib/macchina/salute.json`,
-  `sudo cat /var/lib/macchina/in-attesa.json`, `sudo cat /var/lib/macchina/quota.json`.
+- **VM** (senza sudo se sei nel gruppo `osservatori`, vedi docs/MACCHINA.md):
+  `ls -t /var/log/macchina/ | head` (un file JSONL per sessione d'agente),
+  `cat /var/lib/macchina/salute.json`, `cat /var/lib/macchina/in-attesa.json`,
+  `cat /var/lib/macchina/quota.json`.
+- **Notifiche**: con ntfy sospeso (`ntfy_url` vuoto), dove l'atteso dice
+  «notifica» guarda la riga `[notifica] …` nel log del job sul privato e la
+  issue «Stato della macchina».
 
 ## Guasti
 
