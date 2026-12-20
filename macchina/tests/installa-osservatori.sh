@@ -9,6 +9,11 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=../installa
 . "$here/installa"
 set -euo pipefail
+# Sourced, installa takes its folder from $0 (this test): point it to macchina/.
+# shellcheck disable=SC2034
+HERE="$here"
+# users() closes /home/runner (the CI user): commands as other users start from /.
+cd /
 fail=0
 ok() { echo "ok  $*"; }
 no() { echo "NO  $*"; fail=1; }

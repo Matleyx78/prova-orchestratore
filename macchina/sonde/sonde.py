@@ -129,7 +129,7 @@ def osservatori() -> list[str]:
         return ["gruppo osservatori mancante"]
 
     def come(*args: str) -> bool:
-        return sh(["setpriv", "--reuid=65534", f"--regid={gid}", f"--groups={gid}", "--", *args]).returncode == 0
+        return sh(["setpriv", "--reuid=65534", f"--regid={gid}", f"--groups={gid}", "--", *args], cwd="/").returncode == 0
 
     problems = []
     for path in OSSERVATORI_LEGGE:
@@ -144,7 +144,7 @@ def osservatori() -> list[str]:
             if come("test", "-w", folder):
                 problems.append(f"osservatori scrive in {folder}")
             closed = sh(["setpriv", "--reuid=65534", f"--regid={gid}", f"--groups={gid}", "--",
-                         "find", folder, "-mindepth", "1", "!", "-readable", "-print", "-quit"]).stdout.strip()
+                         "find", folder, "-mindepth", "1", "!", "-readable", "-print", "-quit"], cwd="/").stdout.strip()
             if closed:
                 problems.append(f"osservatori non legge {closed}")
     for path in OSSERVATORI_NO:
