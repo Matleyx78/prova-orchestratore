@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# Prepare a clean Ubuntu 24.04 VM for the machine of the chain
+# (tecnigrafo#1174, 4.1–4.3, 4.13, phase F0). Re-runnable: each step checks
+# before it changes anything, so running it twice gives the same machine.
+#
+# Usage, as root, from the folder that holds this file:
+#   ./installa                          everything except the runner
+#   ./installa --runner <url> <token> [<nome>]
+#                                       also register a self-hosted runner on
+#                                       the private repository (F1; the token
+#                                       is the one of Settings → Actions →
+#                                       Runners → New self-hosted runner)
+#   ./installa --solo-codice            only copy the code of the machine
+#   ./installa --senza-rete-chiusa      skip the outbound filter (only if the
+#                                       Proxmox firewall already does it)
+set -euo pipefail
+
+# Pinned versions (4.9): a new version is tried on a probe and adopted by hand.
+CLAUDE_VER=2.1.353
+CODEX_VER=0.179.0
+NODE_MAJOR=22
+QT_VER=6.12.0
+AQT_SOURCE='git+https://github.com/miurahr/aqtinstall.git@5a49f2b391ae8ee1d3c0dd87f8b33c1d49a4deb7'
+PY7ZR_VER='==1.1.4'
+RUNNER_VER="${RUNNER_VER:-}"   # empty: the latest release, printed and logged
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+CODE=/srv/macchina/codice
+LOG=/var/log/macchina-installa.log
+
+say() { printf '\n== %s\n' "$*"; }
+need_root() { [ "$(id -u)" = 0 ] || { echo "va eseguito come root" >&2; exit 2; }; }
+
+check_system() {
+  . /etc/os-release
+  if [ "${ID:-}" != ubuntu ] || [ "${VERSION_ID:-}" != 24.04 ]; then
+    echo "serve Ubuntu 24.04 (qui: ${PRETTY_NAME:-?})" >&2
+    exit 2
+  fi
+}
+
+packages() {
+  say "pacchetti di sistema"
+  export DEBIAN_FRONTEND=noninteractive
+  install -d -m 755 /etc/apt/keyrings
+  if [ ! -s /etc/apt/keyrings/githubcli.gpg ]; then
+    curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli.gpg
+  fi
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" \
+    > /etc/apt/sources.list.d/github-cli.list
+  if [ ! -s /etc/apt/keyrings/nodesource.gpg ]; then
+    curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
+  fi
+  echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" \
+    > /etc/apt/sources.list.d/nodesource.list
+  apt-get -o Acquire::Retries=3 update
+  # The same build tools as the Linux CI of Tecnigrafo (ci.yml): clang-tidy-18,
+  # libgtest-dev, ccache, ninja; plus what the machine needs.
+  apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+    ca-certificates curl gnupg git jq unzip xz-utils sudo acl nftables \
+    python3 python3-venv python3-pip build-essential cmake ninja-build ccache \
+    clang-tidy-18 clang-format-18 libgtest-dev libgl1-mesa-dev libxkbcommon-dev \
+    pkg-config libicu74 gh nodejs qemu-guest-agent unattended-upgrades
+  # System: only security updates, automatically (4.9).
+  cat > /etc/apt/apt.conf.d/52macchina-unattended <<'EOF'
+Unattended-Upgrade::Allowed-Origins { "${distro_id}:${distro_codename}-security"; };
+Unattended-Upgrade::Automatic-Reboot "false";
+EOF
+  systemctl enable --now unattended-upgrades.service qemu-guest-agent.service 2>/dev/null || true
+}
+
+clis() {
+  say "Claude Code $CLAUDE_VER e Codex CLI $CODEX_VER"
+  local have_claude have_codex
+  have_claude="$(claude --version 2>/dev/null | awk '{print $1}' || true)"
+  have_codex="$(codex --version 2>/dev/null | awk '{print $2}' || true)"
+  if [ "$have_claude" != "$CLAUDE_VER" ]; then
+    npm install -g --prefix /usr/local "@anthropic-ai/claude-code@$CLAUDE_VER"
+  fi
+  if [ "$have_codex" != "$CODEX_VER" ]; then
+    npm install -g --prefix /usr/local "@openai/codex@$CODEX_VER"
+  fi
+  claude --version
+  codex --version
+}
+
+qt() {
+  say "Qt $QT_VER (aqtinstall, come ci.yml)"
+  if [ -d "/opt/qt/$QT_VER/gcc_64" ]; then
+    echo "già presente"
+    return
+  fi
+  python3 -m venv /opt/macchina/aqt
+  /opt/macchina/aqt/bin/pip install --quiet "aqtinstall @ $AQT_SOURCE" "py7zr$PY7ZR_VER"
+  /opt/macchina/aqt/bin/aqt install-qt linux desktop "$QT_VER" linux_gcc_64 --outputdir /opt/qt
+}
+
+users() {
+  say "utenti e cartelle (4.3)"
+  getent group catene >/dev/null || groupadd --system catene
+  local u
+  for u in runner supervisore agente-codex agente-claude; do
+    if ! id "$u" >/dev/null 2>&1; then
+      useradd --system --create-home --home-dir "/home/$u" --shell /usr/sbin/nologin "$u"
+    fi
+    chmod 700 "/home/$u"
+  done
+  usermod -s /bin/bash runner   # the runner service uses a login shell
+  usermod -aG catene agente-codex
+  usermod -aG catene agente-claude
+
+  install -d -m 755 -o root -g root /srv/catene /srv/macchina
+  install -d -m 2770 -o root -g catene /srv/catene/ccache
+  install -d -m 700 -o agente-codex -g agente-codex /srv/catene/codex /var/lib/agente-codex /var/lib/agente-codex/codex
+  install -d -m 700 -o agente-claude -g agente-claude /srv/catene/claude /var/lib/agente-claude
+  install -d -m 750 -o root -g supervisore /etc/macchina
+  install -d -m 750 -o supervisore -g supervisore /var/lib/macchina /var/log/macchina
+  [ -e /etc/macchina/guasti ] || install -m 644 -o root -g root /dev/null /etc/macchina/guasti
+  if [ ! -e /etc/macchina/macchina.toml ]; then
+    cat > /etc/macchina/macchina.toml <<'EOF'
+# Local overrides of macchina.toml (only the keys that change here).
+versione = 1
+# During the F0 probes, until the session log is known to hold model and effort:
+# modello_non_verificato = "avvisa"
+[notifiche]
+ntfy_url = ""
+EOF
+    chown root:supervisore /etc/macchina/macchina.toml
+    chmod 640 /etc/macchina/macchina.toml
+  fi
+  echo "d /run/macchina 0750 supervisore supervisore -" > /etc/tmpfiles.d/macchina.conf
+  systemd-tmpfiles --create /etc/tmpfiles.d/macchina.conf
+}
+
+code() {
+  say "codice della macchina in $CODE"
+  install -d -m 755 "$CODE"
+  # The supervisor runs this copy, never a branch of a repository (4.13).
+  rm -rf "$CODE.new"
+  install -d -m 755 "$CODE.new"
+  cp -R "$HERE/supervisore" "$HERE/schema" "$HERE/impostazioni" "$HERE/bin" \
+        "$HERE/modelli.toml" "$HERE/macchina.toml" "$CODE.new/"
+  [ -d "$HERE/sonde" ] && cp -R "$HERE/sonde" "$CODE.new/"
+  [ -d "$HERE/guasti" ] && cp -R "$HERE/guasti" "$CODE.new/"
+  find "$CODE.new" -name __pycache__ -prune -exec rm -rf {} +
+  chown -R root:root "$CODE.new"
+  find "$CODE.new" -type d -exec chmod 755 {} +
+  find "$CODE.new" -type f -exec chmod 644 {} +
+  chmod 755 "$CODE.new"/bin/* "$CODE.new"/supervisore/dentro.py
+  [ -d "$CODE.new/sonde" ] && chmod 755 "$CODE.new"/sonde/*.sh
+  [ -d "$CODE.new/guasti" ] && chmod 755 "$CODE.new"/guasti/*.sh
+  if [ -d "$CODE" ]; then rm -rf "$CODE.old"; mv "$CODE" "$CODE.old"; fi
+  mv "$CODE.new" "$CODE"
+  # A real directory, not a link: sudoers names these exact files.
+  rm -rf /srv/macchina/bin.new
+  cp -R "$CODE/bin" /srv/macchina/bin.new
+  chown -R root:root /srv/macchina/bin.new
+  chmod 755 /srv/macchina/bin.new /srv/macchina/bin.new/*
+  rm -rf /srv/macchina/bin
+  mv /srv/macchina/bin.new /srv/macchina/bin
+  git -C "$HERE" rev-parse HEAD > "$CODE/VERSIONE" 2>/dev/null || date -u +%FT%TZ > "$CODE/VERSIONE"
+  echo "versione: $(cat "$CODE/VERSIONE")"
+}
+
+sudoers() {
+  say "sudo: il runner chiama il supervisore, il supervisore avvia gli agenti"
+  local tmp
+  tmp="$(mktemp)"
+  cat > "$tmp" <<'EOF'
+# The machine of the chain (tecnigrafo#1174, 4.3). Each user may run one file.
+runner ALL=(supervisore) NOPASSWD: /srv/macchina/bin/supervisore
+supervisore ALL=(root) NOPASSWD: /srv/macchina/bin/avvia-agente
+EOF
+  visudo -cf "$tmp"
+  install -m 440 -o root -g root "$tmp" /etc/sudoers.d/macchina
+  rm -f "$tmp"
+}
+
+codex_profiles() {
+  say "profili di Codex (modello da -m, impegno e sandbox dal profilo)"
+  local home=/var/lib/agente-codex/codex e
+  if [ ! -e "$home/config.toml" ]; then
+    cat > "$home/config.toml" <<'EOF'
+# Codex on the machine: no update checks, no project trust by default.
+check_for_update_on_startup = false
+EOF
+  fi
+  for e in medium high xhigh; do
+    cat > "$home/catena-$e.config.toml" <<EOF
+# Profile of the machine for effort $e (written by installa).
+model_reasoning_effort = "$e"
+approval_policy = "never"
+sandbox_mode = "workspace-write"
+
+[sandbox_workspace_write]
+network_access = true
+EOF
+  done
+  chown -R agente-codex:agente-codex "$home"
+  chmod 700 "$home"
+}
+
+network() {
+  say "rete: niente uscita verso la LAN tranne gateway e DNS (4.13)"
+  local gw dns allow=""
+  gw="$(ip -4 route show default | awk '/default/ {print $3; exit}')"
+  dns="$(resolvectl dns 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | sort -u | tr '\n' ' ')"
+  for a in $gw $dns; do allow="$allow$a, "; done
+  allow="${allow%, }"
+  install -d -m 755 /etc/nftables.d
+  cat > /etc/nftables.d/macchina.nft <<EOF
+# Written by installa. Outbound traffic to private addresses is dropped,
+# except the gateway and the DNS servers: the VM reaches the internet
+# (GitHub, OpenAI, Anthropic, packages) and nothing else at home.
+table inet macchina {
+  chain uscita {
+    type filter hook output priority 0; policy accept;
+    ct state established,related accept
+    oifname "lo" accept
+    ${allow:+ip daddr { $allow } accept}
+    ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } counter drop
+    ip6 daddr fc00::/7 counter drop
+  }
+}
+EOF
+  if ! grep -q 'nftables.d/macchina.nft' /etc/nftables.conf 2>/dev/null; then
+    printf '\ninclude "/etc/nftables.d/macchina.nft"\n' >> /etc/nftables.conf
+  fi
+  nft -c -f /etc/nftables.conf
+  systemctl enable nftables.service
+  nft list table inet macchina >/dev/null 2>&1 && nft delete table inet macchina
+  nft -f /etc/nftables.d/macchina.nft
+  echo "consentiti: ${allow:-(nessuno: controlla gateway e DNS)}"
+}
+
+runner() {
+  local url="$1" token="$2" name="${3:-macchina-1}" dir="/home/runner/${3:-macchina-1}"
+  say "runner self-hosted $name (solo sul repository privato, 4.4)"
+  case "$url" in
+    https://github.com/*/*) ;;
+    *) echo "url del repository non valido: $url" >&2; exit 2 ;;
+  esac
+  if [ -z "$RUNNER_VER" ]; then
+    RUNNER_VER="$(curl -fsSL https://api.github.com/repos/actions/runner/releases/latest | jq -r .tag_name | sed 's/^v//')"
+  fi
+  echo "versione del runner: $RUNNER_VER"
+  install -d -o runner -g runner -m 700 "$dir"
+  if [ ! -x "$dir/config.sh" ]; then
+    curl -fsSL -o /tmp/actions-runner.tgz \
+      "https://github.com/actions/runner/releases/download/v$RUNNER_VER/actions-runner-linux-x64-$RUNNER_VER.tar.gz"
+    tar -xzf /tmp/actions-runner.tgz -C "$dir"
+    chown -R runner:runner "$dir"
+    rm -f /tmp/actions-runner.tgz
+  fi
+  if [ ! -e "$dir/.runner" ]; then
+    runuser -u runner -- "$dir/config.sh" --unattended --url "$url" --token "$token" \
+      --name "$name" --labels catena --work _work --replace
+  fi
+  if ! ls /etc/systemd/system/actions.runner.*"$name".service >/dev/null 2>&1; then
+    (cd "$dir" && ./svc.sh install runner)
+  fi
+  (cd "$dir" && ./svc.sh start && ./svc.sh status)
+}
+
+final_check() {
+  say "controllo finale"
+  runuser -u supervisore -- /srv/macchina/bin/supervisore controlla
+  cat <<EOF
+
+Fatto. Prossimi passi (docs/MACCHINA.md, F0):
+  sudo /srv/macchina/bin/accessi codex
+  sudo /srv/macchina/bin/accessi claude
+  sudo /srv/macchina/bin/accessi github-supervisore
+  sudo /srv/macchina/bin/accessi github-agenti
+  sudo /srv/macchina/bin/accessi stato
+  sudo /srv/macchina/sonde/tutte.sh
+EOF
+}
+
+main() {
+  need_root
+  exec > >(tee -a "$LOG") 2>&1
+  echo "installa, $(date -u +%FT%TZ)"
+  case "${1:-}" in
+    --solo-codice) code; sudoers; final_check; return ;;
+    --runner) check_system; runner "${2:?url}" "${3:?token}" "${4:-}"; return ;;
+  esac
+  check_system
+  packages
+  clis
+  qt
+  users
+  code
+  sudoers
+  codex_profiles
+  if [ "${1:-}" != --senza-rete-chiusa ]; then network; fi
+  final_check
+}
+
+main "$@"

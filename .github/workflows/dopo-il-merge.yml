@@ -22,6 +22,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # The mention must come from the owner: agents ignore bots.
           GH_TOKEN_UTENTE: ${{ secrets.RELAY_PAT }}
+          # With MOTORE_CATENA=locale avvia.sh sends the job to the machine.
+          MOTORE_CATENA: ${{ vars.MOTORE_CATENA || 'github' }}
+          MACCHINA_DISPATCH_TOKEN: ${{ secrets.MACCHINA_DISPATCH_TOKEN }}
+          MACCHINA_REPO: ${{ vars.MACCHINA_REPO }}
           BODY: ${{ github.event.pull_request.body }}
           PR: ${{ github.event.pull_request.number }}
         run: |

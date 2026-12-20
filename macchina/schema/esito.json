@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["stato", "pr", "sha", "riepilogo", "bloccanti", "decisioni", "facoltative", "motivo"],
+  "properties": {
+    "stato": {
+      "type": "string",
+      "enum": ["finito", "decisione", "incompleto", "errore"],
+      "description": "finito: work done and published; decisione: stopped for a decision of the owner (label decisione set); incompleto: could not finish; errore: could not start or run."
+    },
+    "pr": {
+      "type": ["integer", "null"],
+      "description": "Number of the pull request you worked on or opened, or null."
+    },
+    "sha": {
+      "type": ["string", "null"],
+      "description": "Full SHA of the last commit you pushed (git rev-parse HEAD after the push), or null if you pushed nothing."
+    },
+    "riepilogo": {
+      "type": "string",
+      "description": "Two or three sentences, in Italian: what you did."
+    },
+    "bloccanti": {
+      "type": "integer",
+      "description": "Review only: number of [bloccante] findings in your report; 0 otherwise."
+    },
+    "decisioni": {
+      "type": "integer",
+      "description": "Review only: number of [decisione] findings in your report; 0 otherwise."
+    },
+    "facoltative": {
+      "type": "integer",
+      "description": "Review only: number of [facoltativa] findings in your report; 0 otherwise."
+    },
+    "motivo": {
+      "type": "string",
+      "description": "If stato is not finito: why, in one sentence. Otherwise an empty string."
+    }
+  }
+}

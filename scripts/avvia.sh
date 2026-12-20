@@ -20,6 +20,28 @@ esac
 
 labels="$(gh api "repos/$repo/issues/$issue/labels" --jq '.[].name')"
 
+# Machine of the chain (tecnigrafo#1174): with MOTORE_CATENA=locale the start
+# is a repository_dispatch for the machine, never a mention. RIAVVIO=1 asks
+# for a new attempt of a job that stopped (after removing `ferma`).
+if [ "${CATENA_LAVORO:-}" = 1 ]; then
+  echo "avviato dalla macchina: gli avvii li fa la macchina, niente da fare" >&2
+  exit 0
+fi
+motore="${MOTORE_CATENA:-$(GH_TOKEN="$token" gh api "repos/$repo/actions/variables/MOTORE_CATENA" \
+  --jq .value 2>/dev/null || echo github)}"
+if [ "$motore" = locale ]; then
+  ruolo=esecuzione
+  opzioni='{}'
+  if grep -qx decisione <<<"$labels"; then
+    ruolo=ripresa
+    opzioni="{\"id\": \"$issue-ripresa-$(date -u +%s)\"}"
+  fi
+  if [ "${RIAVVIO:-}" = 1 ]; then
+    opzioni="$(jq -c '. + {riavvio: 1}' <<<"$opzioni")"
+  fi
+  exec bash "$(dirname "$0")/dispatch.sh" "$issue" - "$ruolo" 0 "$agent" "$reason" "$opzioni"
+fi
+
 # A resumed issue is no longer waiting for a decision.
 gh api -X DELETE "repos/$repo/issues/$issue/labels/decisione" >/dev/null 2>&1 || true
 

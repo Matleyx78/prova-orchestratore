@@ -16,8 +16,9 @@ on:
 jobs:
   claude:
     # Only the owner can start Claude (Codex writes with the owner's token).
+    # With MOTORE_CATENA=locale the machine starts the agents (tecnigrafo#1174, 4.12).
     if: |
-      github.actor == 'Matleyx78' && (
+      vars.MOTORE_CATENA != 'locale' && github.actor == 'Matleyx78' && (
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||

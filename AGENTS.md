@@ -23,6 +23,22 @@ gh api repos/Matleyx78/prova-orchestratore/issues/<numero>/labels -f "labels[]=A
 gh api -X DELETE "repos/Matleyx78/prova-orchestratore/issues/<numero>/labels/AA-Presa%20in%20carico"
 ```
 
+## Avviato dalla macchina
+
+Se il messaggio dice che ti ha avviato la **macchina della catena**
+(tecnigrafo#1174; nell'ambiente c'è `CATENA_LAVORO=1`), valgono queste
+differenze, e tutto il resto di questo file resta uguale:
+
+- **niente passaggi**: non usare `scripts/passa.sh` (non fa niente) e non
+  scrivere menzioni. Il passaggio lo fa la macchina, dal tuo esito e da GitHub;
+- **niente attesa della CI**: niente `scripts/ci-attendi.sh`. Prima di ogni
+  `git push` esegui la pre-verifica che il messaggio indica, e pubblica solo se
+  passa (salvo che tocchi solo documenti o casi di riferimento);
+- presa in carico, etichette, verbali e «Fermarsi per una decisione» come
+  sempre;
+- alla fine rispondi **solo** con l'esito strutturato (JSON) che il messaggio
+  chiede, con lo SHA completo dell'ultimo commit pubblicato.
+
 ## Lavoro
 
 - Fai solo ciò che chiede la issue, nei file che il suo tipo permette ("Tipi di

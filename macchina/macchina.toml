@@ -1,0 +1,48 @@
+# Configuration of the machine. Installed read-only in /srv/macchina/codice;
+# the values that differ per installation live in /etc/macchina/macchina.toml,
+# which overrides this file key by key.
+versione = 1
+
+# Private repository that receives the repository_dispatch events and runs
+# the self-hosted runners (tecnigrafo#1174, 4.4).
+repo_privato = "Matleyx78/macchina-catena"
+
+# GitHub login of the account the machine writes with. Markers in comments by
+# other accounts are ignored.
+autore = "Matleyx78"
+
+# What to do when the model or effort cannot be read from the session log:
+# "ferma" (default, P3) or "avvisa" (only during the F0 probes).
+modello_non_verificato = "ferma"
+
+[repository."Matleyx78/prova-orchestratore"]
+# Check names that must be present and green on the head commit.
+controlli_attesi = ["test", "Separazione dei riferimenti"]
+# Command that the agent runs before pushing (pre-verification, R4).
+preverifica = "python3 -m unittest discover -s tests -t ."
+ramo_principale = "main"
+
+[limiti]
+# Per-job limits for systemd-run (4.1). One chain in F1.
+cpu = "400%"
+memoria = "8G"
+# Maximum minutes per role, after which the job is stopped.
+minuti = { esecuzione = 120, correzioni = 90, "correzioni-ci" = 90, revisione = 60, analisi = 45, ripresa = 120 }
+# Free space needed on /srv/catene before starting a job.
+spazio_minimo_gb = 10
+# Crash restarts of the same job before it stops for the owner.
+riprese_massime = 3
+# Red CI fixes before the analysis by the reviewer.
+correzioni_ci_massime = 3
+
+[percorsi]
+catene = "/srv/catene"
+stato = "/var/lib/macchina"
+registri = "/var/log/macchina"
+blocchi = "/run/macchina"
+
+[notifiche]
+# ntfy topic on the Proxmox host; the token is in /etc/macchina/ntfy-token.
+ntfy_url = ""
+fuso = "Europe/Rome"
+ore_riepilogo = [7, 19]

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Run the supervisor as user "supervisore" (sudoers allows the runner to call
+# this file only). The code is the read-only copy in /srv/macchina/codice:
+# a branch of a public repository never runs here (4.13, "Provenienza").
+#   supervisore lavoro|ci   event JSON on stdin
+#   supervisore salute|riepilogo [--forza]|controlla
+set -euo pipefail
+[ "$(id -un)" = supervisore ] || { echo "va eseguito come utente supervisore" >&2; exit 2; }
+cd /srv/macchina/codice
+exec env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 TZ=UTC HOME=/var/lib/macchina \
+  PYTHONPATH=/srv/macchina/codice /usr/bin/python3 -s -m supervisore "$@"

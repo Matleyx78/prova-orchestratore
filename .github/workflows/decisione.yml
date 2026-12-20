@@ -1,0 +1,38 @@
+name: Decisione
+
+# With MOTORE_CATENA=locale, a decision of the owner restarts the chain on
+# the machine (tecnigrafo#1174, 4.13 "Provenienza"): only a comment by the
+# owner that starts with "@<agent> Decisione del responsabile:" counts.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  riprendi:
+    if: |
+      vars.MOTORE_CATENA == 'locale' && github.actor == 'Matleyx78' &&
+      !github.event.issue.pull_request &&
+      (startsWith(github.event.comment.body, '@claude Decisione del responsabile:') ||
+       startsWith(github.event.comment.body, '@codex Decisione del responsabile:'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Manda la ripresa alla macchina
+        env:
+          MACCHINA_DISPATCH_TOKEN: ${{ secrets.MACCHINA_DISPATCH_TOKEN }}
+          MACCHINA_REPO: ${{ vars.MACCHINA_REPO }}
+          ISSUE: ${{ github.event.issue.number }}
+          COMMENTO: ${{ github.event.comment.id }}
+          BODY: ${{ github.event.comment.body }}
+        run: |
+          case "$BODY" in
+            @claude*) agente=claude ;;
+            *) agente=codex ;;
+          esac
+          bash scripts/dispatch.sh "$ISSUE" - ripresa 0 "$agente" "Decisione del responsabile" \
+            "{\"id\": \"$ISSUE-ripresa-$COMMENTO\"}"

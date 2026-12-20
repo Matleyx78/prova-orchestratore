@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Run one agent session as its own user, with CPU, memory and time limits
+# (tecnigrafo#1174, 4.1, 4.3, 4.13). Owned by root, called by the supervisor
+# through sudo (sudoers allows this file only).
+#
+#   avvia-agente <claude|codex> <cpu%> <memory> <seconds>   job on stdin
+#   avvia-agente <claude|codex> --stato                     credential status
+#
+# stdin of a job: first line the GitHub token, second line the job (JSON).
+# Both pass through to dentro.py; the token never appears in a command line.
+set -euo pipefail
+
+agent="${1:-}"
+case "$agent" in claude|codex) ;; *) echo "agente sconosciuto: $agent" >&2; exit 2 ;; esac
+user="agente-$agent"
+code=/srv/macchina/codice
+state="/var/lib/$user"
+
+if [ "${2:-}" = "--stato" ]; then
+  case "$agent" in
+    codex)
+      exec runuser -u "$user" -- env HOME="/home/$user" CODEX_HOME="$state/codex" codex login status ;;
+    claude)
+      [ -s "$state/token" ] || { echo "token di Claude mancante" >&2; exit 1; }
+      # Single quotes on purpose: the inner shell reads the token, so it never
+      # appears in a command line (ps).
+      # shellcheck disable=SC2016
+      exec runuser -u "$user" -- bash -c \
+        'CLAUDE_CODE_OAUTH_TOKEN="$(cat "$1")" HOME="$2" claude auth status' _ "$state/token" "/home/$user" ;;
+  esac
+fi
+
+cpu="${2:-}" mem="${3:-}" secs="${4:-}"
+[[ "$cpu" =~ ^[0-9]{1,4}%$ ]] || { echo "cpu non valida: $cpu" >&2; exit 2; }
+[[ "$mem" =~ ^[0-9]{1,5}[MG]$ ]] || { echo "memoria non valida: $mem" >&2; exit 2; }
+[[ "$secs" =~ ^[0-9]{2,6}$ ]] || { echo "durata non valida: $secs" >&2; exit 2; }
+
+# A fresh home for every job: nothing (crontab, .bashrc, aliases, git hooks)
+# passes from one job to the next (4.13).
+work_home="/home/$user/lavoro"
+rm -rf --one-file-system "$work_home"
+install -d -o "$user" -g "$user" -m 700 "$work_home"
+
+exec systemd-run --quiet --pipe --wait --collect \
+  --uid="$user" --gid="$user" \
+  --working-directory="/srv/catene/$agent" \
+  -p CPUQuota="$cpu" -p MemoryMax="$mem" -p RuntimeMaxSec="$secs" \
+  -p KillMode=control-group -p NoNewPrivileges=yes -p PrivateTmp=yes \
+  -p ProtectSystem=strict \
+  -p ReadWritePaths="/srv/catene/$agent -/srv/catene/ccache /home/$user $state" \
+  -p InaccessiblePaths="-/etc/macchina -/var/lib/macchina -/var/log/macchina" \
+  -E HOME="$work_home" -E LANG=C.UTF-8 -E LC_ALL=C.UTF-8 -E TZ=UTC \
+  -E PATH=/usr/local/bin:/usr/bin:/bin \
+  -E CODEX_HOME="$state/codex" -E CATENA_CLAUDE_TOKEN="$state/token" \
+  -E CCACHE_UMASK=002 -E QT_QPA_PLATFORM=offscreen \
+  -E CMAKE_PREFIX_PATH=/opt/qt/6.12.0/gcc_64 \
+  /usr/bin/python3 -I "$code/supervisore/dentro.py" "$agent"

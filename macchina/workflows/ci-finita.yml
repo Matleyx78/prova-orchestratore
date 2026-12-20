@@ -1,0 +1,21 @@
+name: CI finita
+
+# A CI run of a public repository finished (sent by its ci-finita.yml). The
+# machine computes the green criterion itself and hands over (4.7): no runner
+# waits for a CI.
+on:
+  repository_dispatch:
+    types: [ci-finita]
+
+permissions: {}
+
+jobs:
+  ci:
+    name: ${{ github.event.client_payload.repo }} ${{ github.event.client_payload.sha }}
+    runs-on: [self-hosted, catena]
+    timeout-minutes: 15
+    steps:
+      - name: Valuta la CI e passa il lavoro
+        env:
+          EVENTO: ${{ toJSON(github.event.client_payload) }}
+        run: printf '%s' "$EVENTO" | sudo -n -u supervisore /srv/macchina/bin/supervisore ci

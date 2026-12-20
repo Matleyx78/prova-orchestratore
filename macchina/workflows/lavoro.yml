@@ -1,0 +1,27 @@
+name: Lavoro
+
+# One job of the chain (tecnigrafo#1174, 4.4): a repository_dispatch "lavoro"
+# sent by passa.sh, avvia.sh, «Dopo il merge», the decisions workflow or the
+# machine itself. No checkout: the runner runs only the read-only code of the
+# machine in /srv/macchina/codice, never a branch.
+#
+# No `concurrency:` here on purpose: GitHub keeps one pending job per group
+# and cancels the others, which would lose jobs. The queue is the runner's;
+# one job per chain and one Codex session at a time are file locks on the VM.
+on:
+  repository_dispatch:
+    types: [lavoro]
+
+permissions: {}
+
+jobs:
+  lavoro:
+    name: ${{ github.event.client_payload.repo }}#${{ github.event.client_payload.issue }} ${{ github.event.client_payload.ruolo }} ${{ github.event.client_payload.giro }} (${{ github.event.client_payload.agente }})
+    runs-on: [self-hosted, catena]
+    # The longest role (esecuzione, 120 min in macchina.toml) plus margin.
+    timeout-minutes: 180
+    steps:
+      - name: Esegui il lavoro
+        env:
+          EVENTO: ${{ toJSON(github.event.client_payload) }}
+        run: printf '%s' "$EVENTO" | sudo -n -u supervisore /srv/macchina/bin/supervisore lavoro
