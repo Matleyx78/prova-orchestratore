@@ -125,8 +125,12 @@ def esegui(amb: Ambiente, ev: dict) -> str:
                 return f"{job_id}: già fatto ({prec.stato})"
             if prec.stato == "interrotto" and prec.tentativo >= tentativo:
                 return f"{job_id}: fermato per il responsabile, nessun nuovo avvio"
-            if prec.stato in ("avviato", "in-coda") and prec.tentativo >= tentativo:
+            if prec.stato == "avviato" and prec.tentativo >= tentativo:
                 tentativo = prec.tentativo + 1  # the previous run died: we hold the lock
+            if prec.stato == "in-coda":
+                # Quota, credential, disk: the marker already holds the number
+                # of the next attempt (it skipped one before, F2 20/12/2026).
+                tentativo = max(tentativo, prec.tentativo)
         crashes = riprese(ch.marcatori, job_id)
         if crashes >= int(amb.cfg["limiti"]["riprese_massime"]) and not opz.get("riavvio"):
             _ferma(amb, ch, job_id, ruolo, giro, agente, prec.tentativo, ev.get("sha"), prec,

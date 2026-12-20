@@ -435,12 +435,10 @@ final_check() {
   runuser -u supervisore -- /srv/macchina/bin/supervisore controlla
   cat <<EOF
 
-Fatto. Prossimi passi (docs/MACCHINA.md, F0):
-  sudo /srv/macchina/bin/accessi codex
-  sudo /srv/macchina/bin/accessi claude
-  sudo /srv/macchina/bin/accessi github-supervisore
-  sudo /srv/macchina/bin/accessi github-agenti
+Fatto (versione $(cat "$CODE/VERSIONE")). Controlla gli accessi:
   sudo /srv/macchina/bin/accessi stato
+Su una macchina nuova, prima volta (docs/MACCHINA.md, F0):
+  sudo /srv/macchina/bin/accessi codex|claude|github-supervisore|github-agenti
   sudo /srv/macchina/codice/sonde/tutte.sh
 Per controllare senza sudo: sudo usermod -aG osservatori <utente>, poi una
 sessione nuova (docs/MACCHINA.md, «Controllare la macchina senza sudo»).
