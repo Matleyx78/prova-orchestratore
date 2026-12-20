@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import pathlib
@@ -95,6 +96,47 @@ class AvviaTest(unittest.TestCase):
         self.assertTrue(let.modello_ok())
         self.assertTrue(let.impegno_ok())
         self.assertEqual(let.uscita, 0)
+
+
+    def test_registro_senza_segreti(self) -> None:
+        """The session log is readable by the group osservatori: no token in it."""
+        tok = "token-del-lavoro-1234"
+        pat = "github_pat_" + "A1b2C3d4" * 4
+        with tempfile.TemporaryDirectory() as tmp:
+            script = pathlib.Path(tmp) / "finto"
+            script.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys, json\n"
+                "tok = sys.stdin.readline().strip()\n"
+                "sys.stdin.readline()\n"
+                f"print(json.dumps({{'type': 'item.completed', 'item': {{'type': 'command_execution', "
+                f"'aggregated_output': 'GH_TOKEN=' + tok + ' altro={pat}'}}}}))\n"
+                "print(json.dumps({'type': 'macchina.uscita', 'codice': 0}))\n")
+            script.chmod(script.stat().st_mode | stat.S_IEXEC)
+            lav = agenti.Lavoro("codex", "a/b", "/srv/catene/codex/a__b-1", None, "main", "fai",
+                                configurazione.Scelta("gpt-6.1-sol", "high", "t"), "uuid-1", 5, "100%", "1G")
+            registro = io.StringIO()
+            agenti.avvia(lav, tok, registro, comando=str(script), prefisso=(sys.executable,))
+        testo = registro.getvalue()
+        self.assertNotIn(tok, testo)
+        self.assertNotIn(pat, testo)
+        self.assertIn("GH_TOKEN=" + agenti.OSCURATO, testo)
+
+
+class OscuraTest(unittest.TestCase):
+    def test_forme_note(self) -> None:
+        for segreto in ("ghp_" + "a" * 36, "gho_" + "Z9" * 18, "github_pat_11ABC_" + "x" * 40,
+                        "sk-ant-oat01-" + "q" * 40, "sk-proj-" + "w" * 30,
+                        "eyJhbGciOiJ.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4"):
+            with self.subTest(segreto=segreto[:12]):
+                got = agenti.oscura(f'{{"x": "a {segreto} b"}}')
+                self.assertNotIn(segreto, got)
+                self.assertEqual(got, f'{{"x": "a {agenti.OSCURATO} b"}}')
+
+    def test_testo_normale_intatto(self) -> None:
+        line = '{"type": "turn_context", "model": "gpt-6.1-sol", "sha": "68178ea1b2c3"}'
+        self.assertEqual(agenti.oscura(line, ("",)), line)
+        self.assertEqual(agenti.oscura("corto abc", ("abc",)), "corto abc")
 
 
 if __name__ == "__main__":

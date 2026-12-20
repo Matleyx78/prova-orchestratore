@@ -7,5 +7,8 @@
 set -euo pipefail
 [ "$(id -un)" = supervisore ] || { echo "va eseguito come utente supervisore" >&2; exit 2; }
 cd /srv/macchina/codice
+# New files in /var/lib/macchina, /var/log/macchina and /run/macchina are 640:
+# the setgid folders give them the group osservatori, which reads them.
+umask 027
 exec env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 TZ=UTC HOME=/var/lib/macchina \
   PYTHONPATH=/srv/macchina/codice /usr/bin/python3 -s -m supervisore "$@"

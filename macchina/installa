@@ -10,7 +10,9 @@
 #                                       the private repository (F1; the token
 #                                       is the one of Settings → Actions →
 #                                       Runners → New self-hosted runner)
-#   ./installa --solo-codice            only copy the code of the machine
+#   ./installa --solo-codice            only copy the code of the machine (and
+#                                       reapply the read-only access of the
+#                                       osservatori group)
 #   ./installa --senza-rete-chiusa      skip the outbound filter (only if the
 #                                       Proxmox firewall already does it)
 set -euo pipefail
@@ -114,7 +116,6 @@ users() {
   install -d -m 700 -o agente-codex -g agente-codex /srv/catene/codex /var/lib/agente-codex /var/lib/agente-codex/codex
   install -d -m 700 -o agente-claude -g agente-claude /srv/catene/claude /var/lib/agente-claude
   install -d -m 750 -o root -g supervisore /etc/macchina
-  install -d -m 750 -o supervisore -g supervisore /var/lib/macchina /var/log/macchina
   [ -e /etc/macchina/guasti ] || install -m 644 -o root -g root /dev/null /etc/macchina/guasti
   if [ ! -e /etc/macchina/macchina.toml ]; then
     cat > /etc/macchina/macchina.toml <<'EOF'
@@ -128,8 +129,49 @@ EOF
     chown root:supervisore /etc/macchina/macchina.toml
     chmod 640 /etc/macchina/macchina.toml
   fi
-  echo "d /run/macchina 0750 supervisore supervisore -" > /etc/tmpfiles.d/macchina.conf
+}
+
+# Group "osservatori": whoever watches the machine (and a Claude Code chat
+# running as that person) reads logs, state and local configuration without a
+# sudo password, and runs `accessi stato` (sudoers). It never reads a token,
+# writes or starts an agent. installa creates no personal user: the owner adds
+# their own with `usermod -aG osservatori <utente>` (docs/MACCHINA.md).
+#   /var/log/macchina, /var/lib/macchina, /run/macchina: supervisore:osservatori
+#     2750 (setgid: new files get the group); the supervisor and the probes
+#     write with umask 027, so new files are 640 and readable by the group;
+#   /etc/macchina: ACL g:osservatori:x (enter, not list) on the folder and
+#     g:osservatori:r on macchina.toml only. Tokens (root:supervisore 640, no
+#     ACL) stay closed.
+# Applied again on every run, after `install -d` has reset the modes.
+osservatori() {
+  say "gruppo osservatori: lettura di registri, stato e configurazione"
+  getent group osservatori >/dev/null || groupadd --system osservatori
+  if ! id supervisore >/dev/null 2>&1 || [ ! -d /etc/macchina ]; then
+    echo "utenti e cartelle non ancora creati: lancia installa intero" >&2
+    return 0
+  fi
+  local d
+  for d in /var/lib/macchina /var/log/macchina; do
+    install -d -m 2750 -o supervisore -g osservatori "$d"
+    # Files written before the group existed (supervisor, sonde.py as root).
+    chgrp -R osservatori "$d"
+    find "$d" -mindepth 1 -type d -exec chmod 2750 {} +
+    find "$d" -mindepth 1 -type f -exec chmod g+r,g-wx,o-rwx {} +
+  done
+  echo "d /run/macchina 2750 supervisore osservatori -" > /etc/tmpfiles.d/macchina.conf
   systemd-tmpfiles --create /etc/tmpfiles.d/macchina.conf
+  chgrp -R osservatori /run/macchina
+  find /run/macchina -mindepth 1 -type f -exec chmod g+r,g-wx,o-rwx {} +
+  setfacl -m g:osservatori:x /etc/macchina
+  if [ -e /etc/macchina/macchina.toml ]; then
+    setfacl -m g:osservatori:r /etc/macchina/macchina.toml
+  fi
+  # Nothing else in /etc/macchina may carry an entry for the group (tokens).
+  for d in /etc/macchina/*; do
+    [ "$d" = /etc/macchina/macchina.toml ] || setfacl -x g:osservatori "$d" 2>/dev/null || true
+  done
+  echo "membri: $(getent group osservatori | cut -d: -f4)"
+  echo "(aggiungi chi controlla la macchina: usermod -aG osservatori <utente>, poi nuova sessione)"
 }
 
 code() {
@@ -173,6 +215,9 @@ sudoers() {
 # The machine of the chain (tecnigrafo#1174, 4.3). Each user may run one file.
 runner ALL=(supervisore) NOPASSWD: /srv/macchina/bin/supervisore
 supervisore ALL=(root) NOPASSWD: /srv/macchina/bin/avvia-agente
+# Whoever watches the machine: only the status of the accesses (present/missing,
+# never a token), with exactly this argument.
+%osservatori ALL=(root) NOPASSWD: /srv/macchina/bin/accessi stato
 EOF
   visudo -cf "$tmp"
   install -m 440 -o root -g root "$tmp" /etc/sudoers.d/macchina
@@ -298,6 +343,8 @@ Fatto. Prossimi passi (docs/MACCHINA.md, F0):
   sudo /srv/macchina/bin/accessi github-agenti
   sudo /srv/macchina/bin/accessi stato
   sudo /srv/macchina/codice/sonde/tutte.sh
+Per controllare senza sudo: sudo usermod -aG osservatori <utente>, poi una
+sessione nuova (docs/MACCHINA.md, «Controllare la macchina senza sudo»).
 EOF
 }
 
@@ -306,7 +353,7 @@ main() {
   exec > >(tee -a "$LOG") 2>&1
   echo "installa, $(date -u +%FT%TZ)"
   case "${1:-}" in
-    --solo-codice) code; sudoers; final_check; return ;;
+    --solo-codice) code; osservatori; sudoers; final_check; return ;;
     --runner) check_system; runner "${2:?url}" "${3:?token}" "${4:-}"; return ;;
   esac
   check_system
@@ -314,6 +361,7 @@ main() {
   clis
   qt
   users
+  osservatori
   code
   sudoers
   codex_profiles

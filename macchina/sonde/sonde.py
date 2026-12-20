@@ -102,8 +102,51 @@ def utenti() -> None:
     sudo = sh(["visudo", "-cf", "/etc/sudoers.d/macchina"])
     if sudo.returncode != 0:
         problems.append("sudoers non valido")
+    problems += osservatori()
     riga("utenti e credenziali separati (4.3)", "ok" if not problems else "NO",
-         "; ".join(problems) or "home 700, ogni utente legge solo le sue credenziali, sudoers valido")
+         "; ".join(problems) or "home 700, ogni utente legge solo le sue credenziali, sudoers valido; "
+         "il gruppo osservatori legge registri, stato e configurazione, non i token, e non scrive")
+
+
+# What the group osservatori must and must not do (installa, «osservatori»).
+OSSERVATORI_LEGGE = ["/var/log/macchina", "/var/lib/macchina", "/run/macchina", "/etc/macchina/macchina.toml"]
+OSSERVATORI_NO = ["/etc/macchina/github-supervisore", "/etc/macchina/github-agenti", "/etc/macchina/ntfy-token",
+                  "/var/lib/agente-codex/codex/auth.json", "/var/lib/agente-claude/token"]
+
+
+def osservatori() -> list[str]:
+    """Check the group as an unprivileged user that belongs to it only (nobody + osservatori)."""
+    try:
+        import grp
+        gid = grp.getgrnam("osservatori").gr_gid
+    except KeyError:
+        return ["gruppo osservatori mancante"]
+
+    def come(*args: str) -> bool:
+        return sh(["setpriv", "--reuid=65534", f"--regid={gid}", f"--groups={gid}", "--", *args]).returncode == 0
+
+    problems = []
+    for path in OSSERVATORI_LEGGE:
+        if not pathlib.Path(path).exists():
+            problems.append(f"{path} manca")
+        elif not come("test", "-r", path):
+            problems.append(f"osservatori non legge {path}")
+    for folder in OSSERVATORI_LEGGE[:3]:
+        if pathlib.Path(folder).is_dir():
+            if not come("ls", folder):
+                problems.append(f"osservatori non elenca {folder}")
+            if come("test", "-w", folder):
+                problems.append(f"osservatori scrive in {folder}")
+            closed = sh(["setpriv", "--reuid=65534", f"--regid={gid}", f"--groups={gid}", "--",
+                         "find", folder, "-mindepth", "1", "!", "-readable", "-print", "-quit"]).stdout.strip()
+            if closed:
+                problems.append(f"osservatori non legge {closed}")
+    for path in OSSERVATORI_NO:
+        if pathlib.Path(path).exists() and come("test", "-r", path):
+            problems.append(f"osservatori LEGGE {path}")
+    if come("test", "-w", "/etc/macchina/macchina.toml"):
+        problems.append("osservatori scrive /etc/macchina/macchina.toml")
+    return problems
 
 
 def _connette(user: str, host: str, port: int) -> bool:
@@ -312,6 +355,9 @@ def main(argv: list[str]) -> int:
     if os.geteuid() != 0:
         print("va eseguito come root", file=sys.stderr)
         return 2
+    # Tables and session logs in /var/log/macchina stay readable by the group
+    # osservatori (setgid folder) and by nobody else.
+    os.umask(0o027)
     names = argv or list(PROBES)
     unknown = [n for n in names if n not in PROBES]
     if unknown:

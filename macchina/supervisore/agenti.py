@@ -33,6 +33,23 @@ _RESET = re.compile(r"(?:try again|resets?) (?:at|in) ([^.\n]+)", re.IGNORECASE)
 _AUTH = re.compile(r"not logged in|unauthori[sz]ed|\b401\b|invalid (api key|token|credentials)"
                    r"|token (has )?expired|please (log ?in|run .*login)", re.IGNORECASE)
 
+# Credentials an agent might print (its environment, a config file): GitHub
+# tokens, Anthropic and OpenAI keys, JWTs. The session logs are readable by the
+# group osservatori, so they never hold one (best effort: the exact token of
+# the job is also masked by value).
+_SEGRETI = re.compile(
+    r"github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}"
+    r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+OSCURATO = "[segreto oscurato]"
+
+
+def oscura(testo: str, segreti: Iterable[str] = ()) -> str:
+    """Mask credentials in a line before it goes to a session log."""
+    for valore in segreti:
+        if len(valore) >= 8:
+            testo = testo.replace(valore, OSCURATO)
+    return _SEGRETI.sub(OSCURATO, testo)
+
 
 @dataclasses.dataclass
 class Lavoro:
@@ -247,7 +264,7 @@ def avvia(lavoro: Lavoro, token_github: str, registro=None, comando: str = AVVIA
         proc.stdin.close()
         for line in proc.stdout:
             if registro is not None:
-                registro.write(line)
+                registro.write(oscura(line, (token_github,)))
             lettura.leggi_riga(line)
         proc.wait()
     if lettura.uscita is None:
