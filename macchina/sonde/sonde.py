@@ -72,6 +72,12 @@ def descrivi(let: agenti.Lettura) -> str:
 
 # ---------------------------------------------------------------- system
 
+def riga_versione(testo: str, nome: str) -> str:
+    """The line of `--version` that holds the version (clang-tidy ends with «Optimized build.»)."""
+    righe = [r.strip() for r in testo.splitlines() if r.strip()]
+    return next((r for r in righe if "version" in r.lower()), righe[0] if righe else f"{nome} ?")
+
+
 def sistema() -> None:
     osr = dict(l.split("=", 1) for l in pathlib.Path("/etc/os-release").read_text().splitlines() if "=" in l)
     ok = osr.get("VERSION_ID", "").strip('"') == "24.04"
@@ -79,7 +85,7 @@ def sistema() -> None:
          f"{os.cpu_count()} CPU; {shutil.disk_usage('/srv').free // 2**30} GB liberi in /srv; "
          f"{sh(['claude', '--version']).stdout.strip()}; {sh(['codex', '--version']).stdout.strip()}; "
          f"{sh(['gh', '--version']).stdout.splitlines()[0] if sh(['gh', '--version']).stdout else 'gh ?'}; "
-         f"{sh(['clang-tidy-18', '--version']).stdout.strip().splitlines()[-1] if sh(['clang-tidy-18', '--version']).returncode == 0 else 'clang-tidy-18 assente'}; "
+         f"{riga_versione(sh(['clang-tidy-18', '--version']).stdout, 'clang-tidy-18') if shutil.which('clang-tidy-18') else 'clang-tidy-18 assente'}; "
          f"Qt {'6.12.0 presente' if pathlib.Path('/opt/qt/6.12.0/gcc_64').exists() else 'ASSENTE'}")
 
 
