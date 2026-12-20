@@ -76,6 +76,11 @@ Si passa a F1 quando **ogni sonda ha un esito scritto nella tecnigrafo#1165
    ```
    Dura parecchio la prima volta (Qt). È rieseguibile: se un passo fallisce,
    correggi e rilancia. Il registro è in `/var/log/macchina-installa.log`.
+   Poi metti il tuo utente nel gruppo di sola lettura (vedi «Controllare la
+   macchina senza sudo») ed esci e rientra:
+   ```sh
+   sudo usermod -aG osservatori "$USER"
+   ```
 2. **Token GitHub** (*Settings → Developer settings → Fine-grained tokens*,
    proprietario Matleyx78, scadenza 90 giorni, annotala):
    - **supervisore**: repository `prova-orchestratore` con *Issues*, *Pull
@@ -194,19 +199,33 @@ almeno un ripristino di quota e un rinnovo reale dell'accesso di Codex**.
    ```
    Il token del runner vale un'ora: generane uno nuovo per ognuno. Codex resta
    a una sessione alla volta (blocco sulla VM), Claude no.
-2. **Riepiloghi** (4.11): installa ntfy sul Proxmox con un topic autenticato,
-   poi `sudo /srv/macchina/bin/accessi ntfy` e in `/etc/macchina/macchina.toml`:
-   ```toml
-   [notifiche]
-   ntfy_url = "https://<il tuo ntfy>/catena"
+2. **Riepiloghi e notifiche ntfy** (4.11): **facoltativo, oggi sospeso**
+   (decisione del 20/12/2026). Con `ntfy_url` vuoto la macchina non manda
+   niente: ogni notifica diventa una riga `[notifica] <titolo>: <testo>` nel
+   log del job su *Actions* del privato, e il riepilogo delle 7 e delle 19 è
+   il log del workflow «Riepilogo». Sul telefono bastano la issue «Stato della
+   macchina» (chi lavora, la coda, che cosa aspetta te, quota e accessi) e la
+   issue «Macchina ferma» della sentinella (punto 3), che arriva come
+   notifica di GitHub. Le prove che dicono «notifica» (F2: G1, G11, G16) si
+   controllano su quella riga del log e sulla issue «Stato della macchina».
+
+   Per riprenderlo: la VM **non raggiunge la rete interna** (né il Proxmox),
+   per scelta (filtro `nft` più firewall di Proxmox), quindi un ntfy sul
+   Proxmox non funziona così com'è. Le strade sono un ntfy su internet con
+   topic autenticato (e token in `accessi ntfy`), oppure un'eccezione mirata
+   per un solo indirizzo e porta **sia** nel firewall di Proxmox **sia** nel
+   filtro di `installa`: è una decisione, non una comodità. Poi:
+   ```sh
+   sudo /srv/macchina/bin/accessi ntfy
+   sudoedit /etc/macchina/macchina.toml   # [notifiche] ntfy_url = "https://<ntfy>/<topic>"
    ```
    Prova: *Actions* del privato → «Riepilogo» → *Run workflow* (con «forza»).
 3. **Sentinella** con lo stato del runner: già pronta in `scripts/sentinella.py`
    (con `MOTORE_CATENA=locale` e `MACCHINA_RUNNER_TOKEN`). Prova: ferma il
    servizio del runner (`sudo systemctl stop actions.runner.*`) per più di
    mezz'ora: deve comparire la issue «Macchina ferma» scritta da
-   `github-actions[bot]` (notifica sul telefono); riaccendilo e la issue si
-   chiude da sola.
+   `github-actions[bot]` (notifica di GitHub sul telefono, non serve ntfy);
+   riaccendilo e la issue si chiude da sola.
 4. **Interruttore** (4.12), da provare una volta in ogni verso:
    1. variabile `MOTORE_CATENA` = `github` → i nuovi avvii tornano menzioni;
    2. aspetta che i job in corso sul privato finiscano (o annullali);
@@ -215,12 +234,49 @@ almeno un ripristino di quota e un rinnovo reale dell'accesso di Codex**.
    4. per tornare in `locale`: stessa cosa al contrario.
 5. **Le notti**: la sera avvia 6–8 pacchetti della scorta
    (`scripts/avvia.sh <n> "Prova F3, notte <data>."`), la mattina leggi il
-   riepilogo delle 7, unisci le `pronta`, annota nella #1165: catene chiuse,
+   riepilogo delle 7 (senza ntfy: il log del workflow «Riepilogo» e la issue
+   «Stato della macchina»), unisci le `pronta`, annota nella #1165: catene chiuse,
    interventi operativi, quota, eventuali arresti e loro motivo.
 6. **Correzioni di `unisci.py`** (4.8): riguardano Tecnigrafo e solid-space,
    non questo repository (qui non c'è `unisci.py`). La parte sulla `decisione`
    nella issue collegata è già in Tecnigrafo dalla #1143; resta «il verbale
    riferito allo stato rivisto», da portare insieme al pilota (F4).
+
+## Controllare la macchina senza sudo (gruppo `osservatori`)
+
+Chi controlla la macchina, e la chat di Claude Code che gira come suo utente,
+legge lo stato senza la password di sudo. `installa` crea il gruppo
+`osservatori` ma non crea né aggiunge utenti personali: lo fai tu, una volta,
+e poi esci e rientri: nuova sessione SSH; in VS Code «Reload Window» non
+basta, perché il server remoto resta acceso con i gruppi di prima: comando
+«Remote-SSH: Kill VS Code Server on Host…», poi riconnetti.
+
+```sh
+sudo usermod -aG osservatori <utente>
+id <utente>                       # deve comparire osservatori
+```
+
+| Che cosa | Si può | Come |
+|---|---|---|
+| registri delle sessioni, del supervisore e delle sonde | leggere | `/var/log/macchina/` (`*.jsonl`, `sonde-*.md`) |
+| stato del supervisore (quota, coda, credenziali bloccate, `salute.json`) e blocchi | leggere | `/var/lib/macchina/`, `/run/macchina/` |
+| configurazione locale | leggere | `/etc/macchina/macchina.toml` (per cambiarla: `sudoedit`) |
+| accessi presenti o mancanti | vedere, mai il contenuto | `sudo /srv/macchina/bin/accessi stato` (senza password, solo con `stato`) |
+| token (`/etc/macchina/github-*`, `ntfy-token`, `/var/lib/agente-*`) | **no** | — |
+| scrivere in quelle cartelle, cambiare la configurazione | **no** | — |
+| avviare agenti, `supervisore salute` (rimanda i lavori in coda), `accessi` diversi da `stato` | **no** | servono sudo e la password |
+
+Come funziona: `/var/log/macchina`, `/var/lib/macchina` e `/run/macchina` sono
+`supervisore:osservatori` 2750 (il bit setgid dà il gruppo ai file nuovi), e il
+supervisore e le sonde scrivono con umask 027, quindi i file nuovi sono 640;
+`/etc/macchina` ha un'ACL che lascia al gruppo solo l'attraversamento (non
+l'elenco) e la lettura di `macchina.toml`; i token restano `root:supervisore`
+640 senza ACL. `installa` (anche `--solo-codice`) rimette tutto a posto a ogni
+rilancio; la sonda `utenti` lo controlla, e `macchina/tests/installa-osservatori.sh`
+lo prova nella CI. I registri delle sessioni passano da un filtro che oscura i
+token noti (quello del lavoro e le forme di GitHub, Anthropic, OpenAI e i JWT):
+è una difesa in più, non una garanzia, se un agente stampa un segreto in un
+formato diverso.
 
 ## Riavviare una catena ferma
 
