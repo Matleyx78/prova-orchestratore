@@ -81,7 +81,12 @@ def main(argv: list[str]) -> int:
             print(f"richieste all'API: {amb.gh.richieste} ({amb.gh.non_modificate} non modificate)")
         return 0
     if cmd == "salute":
-        report = salute.controlla(amb)
+        # The timer and a start by hand may overlap: one check at a time.
+        with amb.stato.blocco("salute", attendi=False) as libero:
+            if not libero:
+                print("un altro controllo «Salute» è in corso")
+                return 0
+            report = salute.controlla(amb)
         salute.scrivi_rapporto(report, pathlib.Path(amb.cfg["percorsi"]["stato"]))
         _vetrina(amb, "controllo «Salute»", report)
         print(json.dumps(report, indent=1, ensure_ascii=False))

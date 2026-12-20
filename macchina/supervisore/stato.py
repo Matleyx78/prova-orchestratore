@@ -93,19 +93,24 @@ class Stato:
 
     # Jobs to send again (quota, credential, disk).
 
+    # The queue is read and rewritten by the jobs of every runner and by the
+    # salute timer at the same time: one lock, or a job written in between is
+    # lost.
     def metti_in_attesa(self, evento: dict, motivo: str) -> None:
-        data = self._read("in-attesa.json", [])
-        key = json.dumps(evento, sort_keys=True)
-        if all(json.dumps(e["evento"], sort_keys=True) != key for e in data):
-            data.append({"evento": evento, "motivo": motivo})
-        self._write("in-attesa.json", data)
+        with self.blocco("in-attesa"):
+            data = self._read("in-attesa.json", [])
+            key = json.dumps(evento, sort_keys=True)
+            if all(json.dumps(e["evento"], sort_keys=True) != key for e in data):
+                data.append({"evento": evento, "motivo": motivo})
+            self._write("in-attesa.json", data)
 
     def prendi_in_attesa(self, pronto) -> list[dict]:
         """Remove and return the waiting jobs for which ``pronto(evento)`` is true."""
-        data = self._read("in-attesa.json", [])
-        take = [e["evento"] for e in data if pronto(e["evento"])]
-        keep = [e for e in data if not pronto(e["evento"])]
-        self._write("in-attesa.json", keep)
+        with self.blocco("in-attesa"):
+            data = self._read("in-attesa.json", [])
+            take = [e["evento"] for e in data if pronto(e["evento"])]
+            keep = [e for e in data if not pronto(e["evento"])]
+            self._write("in-attesa.json", keep)
         return take
 
     def in_attesa(self) -> list[dict]:

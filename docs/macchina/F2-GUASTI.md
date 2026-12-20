@@ -48,14 +48,19 @@ deve esistere prima delle notti di F3.
 
 - **GitHub**: i commenti «Macchina: …» nella issue e nella pull request, con il
   marcatore nascosto `<!-- catena v1: … -->` (stato, tentativo, SHA).
-- **Repository privato**: *Actions*, i job «Lavoro», «CI finita», «Salute».
+- **Repository privato**: *Actions*, i job «Lavoro» e «CI finita» («Salute»
+  solo se avviata a mano).
+- **Salute** gira sulla VM ogni 30 minuti (timer `macchina-salute`, ai minuti
+  11 e 41): `systemctl list-timers 'macchina-*'`,
+  `journalctl -u macchina-salute --since today`.
 - **VM** (senza sudo se sei nel gruppo `osservatori`, vedi docs/MACCHINA.md):
   `ls -t /var/log/macchina/ | head` (un file JSONL per sessione d'agente),
   `cat /var/lib/macchina/salute.json`, `cat /var/lib/macchina/in-attesa.json`,
   `cat /var/lib/macchina/quota.json`.
 - **Notifiche**: con ntfy sospeso (`ntfy_url` vuoto), dove l'atteso dice
-  «notifica» guarda la riga `[notifica] …` nel log del job sul privato e la
-  issue «Stato della macchina».
+  «notifica» guarda la riga `[notifica] …` nel log del job sul privato (nel
+  journal di `macchina-salute` se l'ha scritta «Salute») e la issue «Stato
+  della macchina».
 
 ## Guasti
 

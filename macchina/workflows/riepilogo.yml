@@ -1,11 +1,9 @@
 name: Riepilogo
 
-# Summaries at 7:00 and 19:00, Rome time (4.11). The cron runs at both UTC
-# hours that can be 7 and 19 in Rome (winter and summer time): the supervisor
-# sends only at the right local hour.
+# Summaries at 7:00 and 19:00, Rome time (4.11): they run on the VM (timer
+# macchina-riepilogo, installed by installa), because GitHub's cron is late by
+# hours. Here only by hand, also outside those hours (forza).
 on:
-  schedule:
-    - cron: "2 5,6,17,18 * * *"
   workflow_dispatch:
     inputs:
       forza:

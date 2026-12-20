@@ -12,8 +12,9 @@
 #                                       Runners → New self-hosted runner)
 #   ./installa --solo-codice            only copy the code of the machine (and
 #                                       reapply the read-only access of the
-#                                       osservatori group and the AppArmor
-#                                       profile of the Codex sandbox)
+#                                       osservatori group, the AppArmor
+#                                       profile of the Codex sandbox and the
+#                                       timers of salute and riepilogo)
 #   ./installa --senza-rete-chiusa      skip the outbound filter (only if the
 #                                       Proxmox firewall already does it)
 set -euo pipefail
@@ -261,6 +262,67 @@ EOF
   rm -f "$tmp"
 }
 
+# Timers of the machine. GitHub runs scheduled workflows only when it has room:
+# on 20/12/2026 «Salute» (every 30 minutes on paper) never started on its own,
+# and the public Sentinella ran every 3–6 hours. The safety net and the
+# summaries run here instead, as the supervisor; the workflows keep only
+# workflow_dispatch, to start them by hand. The supervisor's locks make it safe
+# to run beside the jobs of the runners.
+timers() {
+  say "timer di salute e riepilogo (systemd, non i cron di GitHub)"
+  local d=/etc/systemd/system
+  cat > "$d/macchina-salute.service" <<'EOF'
+[Unit]
+Description=Macchina della catena: salute (riconciliazione, coda, accessi)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=supervisore
+ExecStart=/srv/macchina/bin/supervisore salute
+TimeoutStartSec=20min
+EOF
+  cat > "$d/macchina-salute.timer" <<'EOF'
+[Unit]
+Description=Macchina della catena: salute ogni 30 minuti
+
+[Timer]
+OnCalendar=*-*-* *:11,41:00
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
+EOF
+  cat > "$d/macchina-riepilogo.service" <<'EOF'
+[Unit]
+Description=Macchina della catena: riepilogo delle 7 e delle 19
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=supervisore
+ExecStart=/srv/macchina/bin/supervisore riepilogo
+TimeoutStartSec=10min
+EOF
+  cat > "$d/macchina-riepilogo.timer" <<'EOF'
+[Unit]
+Description=Macchina della catena: riepilogo alle 7:02 e alle 19:02, ora di Roma
+
+[Timer]
+OnCalendar=*-*-* 07,19:02:00 Europe/Rome
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
+EOF
+  chmod 644 "$d"/macchina-salute.* "$d"/macchina-riepilogo.*
+  systemctl daemon-reload
+  systemctl enable --now macchina-salute.timer macchina-riepilogo.timer
+  systemctl list-timers --no-pager 'macchina-*'
+}
+
 codex_profiles() {
   say "profili di Codex (modello da -m, impegno e sandbox dal profilo)"
   local home=/var/lib/agente-codex/codex e
@@ -390,7 +452,7 @@ main() {
   exec > >(tee -a "$LOG") 2>&1
   echo "installa, $(date -u +%FT%TZ)"
   case "${1:-}" in
-    --solo-codice) code; osservatori; apparmor_codex; sudoers; final_check; return ;;
+    --solo-codice) code; osservatori; apparmor_codex; sudoers; timers; final_check; return ;;
     --runner) check_system; runner "${2:?url}" "${3:?token}" "${4:-}"; return ;;
   esac
   check_system
@@ -402,6 +464,7 @@ main() {
   osservatori
   code
   sudoers
+  timers
   codex_profiles
   if [ "${1:-}" != --senza-rete-chiusa ]; then network; fi
   final_check

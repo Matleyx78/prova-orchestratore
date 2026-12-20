@@ -55,3 +55,5 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends acl
           sudo bash macchina/tests/installa-osservatori.sh
+      - name: Timer di salute e riepilogo di installa (systemd vero)
+        run: sudo bash macchina/tests/installa-timer.sh

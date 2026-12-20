@@ -13,7 +13,7 @@ sezione 9; gemella solid-space#476). Tutto si prova qui, in
 | `macchina/bin/` | `avvia-agente` (root: un agente nel suo utente, con limiti di CPU, RAM e tempo), `supervisore` (utente `supervisore`), `accessi` (gli accessi del responsabile) |
 | `macchina/modelli.toml` | fasce → modello e impegno per agente e ruolo (R2, 6.2) |
 | `macchina/macchina.toml` | configurazione; sulla VM le differenze vanno in `/etc/macchina/macchina.toml` |
-| `macchina/workflows/` | i workflow del **repository privato**: `lavoro.yml`, `ci-finita.yml`, `salute.yml`, `riepilogo.yml` |
+| `macchina/workflows/` | i workflow del **repository privato**: `lavoro.yml`, `ci-finita.yml`, `salute.yml` e `riepilogo.yml` (questi due solo a mano: da soli girano sulla VM, con i timer `macchina-salute` e `macchina-riepilogo` di `installa`, perché i cron di GitHub saltano per ore) |
 | `macchina/sonde/` | le sonde di F0 (T10) |
 | `macchina/guasti/` | gli strumenti delle prove di guasto di F2 |
 | `macchina/tests/` | test del supervisore (girano nella CI, job «Macchina») |
@@ -229,8 +229,10 @@ di backup della VM sul Proxmox (G12) esiste.
 2. **Riepiloghi e notifiche ntfy** (4.11): **facoltativo, oggi sospeso**
    (decisione del 20/12/2026). Con `ntfy_url` vuoto la macchina non manda
    niente: ogni notifica diventa una riga `[notifica] <titolo>: <testo>` nel
-   log del job su *Actions* del privato, e il riepilogo delle 7 e delle 19 è
-   il log del workflow «Riepilogo». Sul telefono bastano la issue «Stato della
+   log del job su *Actions* del privato (per «Salute» e il riepilogo, che
+   girano con i timer della VM, nel journal: `journalctl -u macchina-salute
+   -u macchina-riepilogo --since today`), e il riepilogo delle 7 e delle 19 è
+   la riga del journal di `macchina-riepilogo`. Sul telefono bastano la issue «Stato della
    macchina» (chi lavora, la coda, che cosa aspetta te, quota e accessi) e la
    issue «Macchina ferma» della sentinella (punto 3), che arriva come
    notifica di GitHub. Le prove che dicono «notifica» (F2: G1, G11, G16) si
@@ -252,7 +254,10 @@ di backup della VM sul Proxmox (G12) esiste.
    servizio del runner (`sudo systemctl stop actions.runner.*`) per più di
    mezz'ora: deve comparire la issue «Macchina ferma» scritta da
    `github-actions[bot]` (notifica di GitHub sul telefono, non serve ntfy);
-   riaccendilo e la issue si chiude da sola.
+   riaccendilo e la issue si chiude da sola. Attenzione: la sentinella gira
+   con il cron di GitHub, che il 20/12/2026 l'ha eseguita ogni 3–6 ore invece
+   che ogni 30 minuti: la issue può arrivare con ore di ritardo. Annota il
+   ritardo vero nella #1165.
 4. **Interruttore** (4.12), da provare una volta in ogni verso:
    1. variabile `MOTORE_CATENA` = `github` → i nuovi avvii tornano menzioni;
    2. aspetta che i job in corso sul privato finiscano (o annullali);
@@ -261,7 +266,7 @@ di backup della VM sul Proxmox (G12) esiste.
    4. per tornare in `locale`: stessa cosa al contrario.
 5. **Le notti** (4): la sera avvia 6–8 pacchetti della scorta
    (`scripts/avvia.sh <n> "Prova F3, notte <data>."`), la mattina leggi il
-   riepilogo delle 7 (senza ntfy: il log del workflow «Riepilogo» e la issue
+   riepilogo delle 7 (senza ntfy: `journalctl -u macchina-riepilogo` e la issue
    «Stato della macchina»), unisci le `pronta`, annota nella #1165: catene chiuse,
    interventi operativi, quota, eventuali arresti e loro motivo, e i guasti di
    F2 che sono capitati da soli (G8, G9, G10, G17, G18: vedi F2-GUASTI.md).
