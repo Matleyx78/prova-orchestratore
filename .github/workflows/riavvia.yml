@@ -1,0 +1,32 @@
+name: Riavvia
+
+# With MOTORE_CATENA=locale, a comment `/riavvia [motivo]` by the owner in an
+# issue or in its pull request restarts the chain on the machine: it removes
+# `ferma` and sends the last job again as a new attempt (tecnigrafo#1174).
+# Works from the phone: no PC, no scripts.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  riavvia:
+    if: |
+      vars.MOTORE_CATENA == 'locale' && github.actor == 'Matleyx78' &&
+      startsWith(github.event.comment.body, '/riavvia')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Manda il riavvio alla macchina
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MACCHINA_DISPATCH_TOKEN: ${{ secrets.MACCHINA_DISPATCH_TOKEN }}
+          MACCHINA_REPO: ${{ vars.MACCHINA_REPO }}
+          NUMERO: ${{ github.event.issue.number }}
+          BODY: ${{ github.event.comment.body }}
+        run: python3 scripts/riavvia.py

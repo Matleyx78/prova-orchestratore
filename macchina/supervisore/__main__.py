@@ -6,6 +6,7 @@ Commands (run as user ``supervisore``, through bin/supervisore):
   salute      checks and reconciliation (salute.yml)
   riepilogo   summary, sent only at the configured hours (riepilogo.yml);
               --forza to send anyway
+  stato       rewrite the issue «Stato della macchina» now
   controlla   offline check of configuration and models (installa, F0)
 """
 
@@ -15,7 +16,7 @@ import json
 import pathlib
 import sys
 
-from . import agenti, configurazione, notifiche, riepilogo, salute, stato as stato_mod
+from . import agenti, configurazione, notifiche, riepilogo, salute, stato as stato_mod, vetrina
 from .github import GitHub
 from .lavoro import Ambiente, Rifiuto, esegui
 
@@ -23,12 +24,21 @@ TOKEN_SUPERVISORE = pathlib.Path("/etc/macchina/github-supervisore")
 TOKEN_AGENTI = pathlib.Path("/etc/macchina/github-agenti")
 
 
+def _vetrina(amb: Ambiente, origine: str, report: dict | None = None) -> None:
+    """Rewrite «Stato della macchina»; an error here never fails the job."""
+    try:
+        cartella = pathlib.Path(amb.cfg["percorsi"]["stato"])
+        vetrina.aggiorna(amb, report or riepilogo.leggi_salute(cartella), origine)
+    except Exception as exc:  # noqa: BLE001
+        print(f"stato della macchina non aggiornato: {exc}", file=sys.stderr)
+
+
 def _ambiente() -> Ambiente:
     cfg = configurazione.carica()
     paths = cfg["percorsi"]
     gh = GitHub(TOKEN_SUPERVISORE.read_text(encoding="utf-8").strip())
     url = cfg["notifiche"].get("ntfy_url", "")
-    return Ambiente(
+    amb = Ambiente(
         gh=gh, cfg=cfg, modelli=configurazione.Modelli.da_file(),
         stato=stato_mod.Stato(pathlib.Path(paths["stato"]), pathlib.Path(paths["blocchi"])),
         avvia=agenti.avvia,
@@ -36,6 +46,8 @@ def _ambiente() -> Ambiente:
         notifica=lambda titolo, testo: notifiche.manda(url, titolo, testo),
         registri=pathlib.Path(paths["registri"]),
     )
+    amb.aggiorna_stato = lambda origine: _vetrina(amb, origine)
+    return amb
 
 
 def main(argv: list[str]) -> int:
@@ -65,12 +77,17 @@ def main(argv: list[str]) -> int:
             print(f"evento rifiutato: {exc}", file=sys.stderr)
             return 3
         finally:
+            _vetrina(amb, f"fine di un evento «{cmd}»")
             print(f"richieste all'API: {amb.gh.richieste} ({amb.gh.non_modificate} non modificate)")
         return 0
     if cmd == "salute":
         report = salute.controlla(amb)
         salute.scrivi_rapporto(report, pathlib.Path(amb.cfg["percorsi"]["stato"]))
+        _vetrina(amb, "controllo «Salute»", report)
         print(json.dumps(report, indent=1, ensure_ascii=False))
+        return 0
+    if cmd == "stato":
+        _vetrina(amb, "a richiesta")
         return 0
     if cmd == "riepilogo":
         if not riepilogo.e_ora(amb, "--forza" in argv):

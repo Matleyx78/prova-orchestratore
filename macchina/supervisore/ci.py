@@ -15,9 +15,8 @@ from __future__ import annotations
 
 import contextlib
 import re
-from typing import Optional
 
-from . import catena as catena_mod, guasti, protocollo, verde
+from . import catena as catena_mod, guasti, verde
 from .github import ErroreGitHub
 from .lavoro import Ambiente, evento, scrivi
 

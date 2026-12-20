@@ -47,6 +47,8 @@ class Ambiente:
     spazio_libero_gb: Callable[[pathlib.Path], float] = (
         lambda p: shutil.disk_usage(p if p.exists() else pathlib.Path("/")).free / 2**30)
     registri: Optional[pathlib.Path] = None
+    # Rewrites the issue «Stato della macchina»; a no-op in tests.
+    aggiorna_stato: Callable[[str], None] = lambda origine: None
 
     @property
     def autore(self) -> str:
@@ -174,6 +176,7 @@ def esegui(amb: Ambiente, ev: dict) -> str:
                prec)
         prec = marker
         guasti.punto("dopo-avviato")
+        amb.aggiorna_stato(f"avvio di {ruolo} su #{issue} ({agente})")
 
         lock_codex = amb.stato.blocco("codex") if agente == "codex" else _nessun_blocco()
         with lock_codex:
@@ -237,8 +240,8 @@ def _ferma(amb: Ambiente, ch: catena_mod.Catena, job_id: str, ruolo: str, giro: 
         agente=agente, esecutore=ch.esecutore or agente, sha=sha, stato="interrotto",
         tentativo=max(tentativo, 1))
     scrivi(amb, posto, ch.repo, marker, f"fermo: {motivo}",
-           (righe or []) + ["Tocca al responsabile: guarda il registro della macchina, poi togli "
-                            "`ferma` e riavvia (scripts/avvia.sh o scripts/passa.sh)."], prec)
+           (righe or []) + ["Tocca al responsabile: guarda il registro della macchina, poi scrivi "
+                            "`/riavvia` nella issue (anche dal telefono)."], prec)
     try:
         amb.gh.aggiungi_etichetta(ch.repo, posto, "ferma")
         amb.gh.togli_etichetta(ch.repo, posto, "AA-Presa in carico")
