@@ -351,19 +351,44 @@ RIAVVIO=1 scripts/passa.sh <agente> <pr> revisione <N>         # un passaggio
 quel lavoro. Senza, un evento ripetuto non fa niente (è il comportamento
 voluto contro i doppioni).
 
+## Che cosa dicono le sonde di F0 (20/12/2026)
+
+Le sonde complete sono girate con le CLI vere, prima di questa correzione:
+
+- **modello e impegno dal registro**: confermati per Codex CLI 0.179 e Claude
+  Code 2.1.353, con impegno medio e alto; il modello inesistente ferma tutte e
+  due senza ripiego (Claude scrive i suoi messaggi d'errore con il modello
+  `<synthetic>`, che ora non conta come modello usato);
+- **sandbox di Codex**: su Ubuntu 24.04 AppArmor vieta i namespace utente ai
+  programmi senza privilegi, e il `bwrap` dentro il pacchetto di Codex non
+  poteva partire: ogni comando di Codex falliva. `installa` carica ora un
+  profilo AppArmor solo per quel `bwrap` (`/etc/apparmor.d/macchina-codex-bwrap`);
+  la sonda `sistema` dice se è caricato;
+- **ripresa di Claude per identificativo**: non funziona sulla macchina, perché
+  la home di lavoro (`/home/agente-claude/lavoro`, con `.claude/projects`) è
+  nuova a ogni lavoro. Non blocca niente: la macchina avvia sempre una
+  sessione nuova. Se nel pilota la misura «ripresa contro avvio nuovo» la
+  rende conveniente, bisognerà conservare le sessioni di Claude fra un lavoro
+  e l'altro (per Codex stanno già in `CODEX_HOME`);
+- **init di Claude con impostazioni rotte**: l'init non lo segnala (modello e
+  modalità dei permessi arrivano dalla riga di comando, le impostazioni rotte
+  vengono ignorate in silenzio), quindi non ci si può contare per scoprirle;
+- **file vietati**: Claude li rifiuta già con la modalità dei permessi
+  `dontAsk`; sotto restano i permessi dei file (sonda `utenti`) e
+  `InaccessiblePaths` di `avvia-agente`;
+- **pre-verifica**: la sonda leggeva lo SHA del clone come root e git lo
+  rifiutava (cartella di un altro utente); corretta.
+
 ## Che cosa non è ancora provato
 
-Il supervisore è provato con i test (GitHub e agenti finti); **non** ha ancora
-girato con le CLI vere, un runner e GitHub. Le sonde di F0 e la prima catena
-di F1 servono proprio a questo. I punti più delicati:
+Il supervisore non ha ancora girato con un runner e GitHub: lo dice la prima
+catena di F1. I punti più delicati:
 
-- dove Claude Code 2.1.353 e Codex CLI 0.179 scrivono modello e impegno nel
-  registro della sessione (`dentro.py`, `read_log`): lo dice la sonda
-  «modello e impegno dal registro»;
 - il campo dell'esito strutturato di Claude nello stream (`structured_output`,
-  con ripiego sul testo di `result`) e il messaggio finale di Codex;
-- le chiavi dei profili di Codex (`model_reasoning_effort`, `approval_policy`,
-  `sandbox_workspace_write.network_access`) sulla versione fissata;
+  con ripiego sul testo di `result`) e il messaggio finale di Codex in un
+  lavoro vero (nelle sonde tutti e due arrivano);
+- la sandbox di Codex con il profilo AppArmor: rilancia le sonde
+  `sandbox-codex` e `modello-codex` dopo `installa`;
 - `systemd-run` con `ProtectSystem=strict` e le cartelle scrivibili: se un
   agente non riesce a scrivere dove serve, l'errore arriva nel registro della
   sessione;
