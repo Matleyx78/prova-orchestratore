@@ -47,6 +47,10 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends nftables
           sudo bash macchina/tests/installa-nft.sh
+      - name: Profilo AppArmor della sandbox di Codex
+        run: |
+          sudo apt-get install -y --no-install-recommends apparmor
+          bash macchina/tests/installa-apparmor.sh
       - name: Gruppo osservatori di installa (permessi veri, come root)
         run: |
           sudo apt-get install -y --no-install-recommends acl

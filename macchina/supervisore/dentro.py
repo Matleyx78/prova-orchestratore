@@ -159,6 +159,9 @@ def _find_keys(obj, keys: set, out: dict) -> None:
             _find_keys(v, keys, out)
 
 
+SINTETICO = "<synthetic>"
+
+
 def read_log(agent: str, session: str) -> dict:
     """Model and effort recorded by the CLI for this session (P3)."""
     if agent == "claude":
@@ -180,8 +183,11 @@ def read_log(agent: str, session: str) -> dict:
     efforts = set()
     for key in ("effort", "reasoning_effort", "model_reasoning_effort"):
         efforts |= found.get(key, set())
+    # Claude writes its own error messages (API errors, quota) with the model
+    # "<synthetic>": no model ran them, so they say nothing about P3.
+    models = found.get("model", set()) - {SINTETICO}
     return {"letto": bool(files), "file": [str(p) for p in files],
-            "modelli": sorted(found.get("model", set())), "impegni": sorted(efforts)}
+            "modelli": sorted(models), "impegni": sorted(efforts)}
 
 
 def main() -> int:

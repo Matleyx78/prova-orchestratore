@@ -80,13 +80,29 @@ def riga_versione(testo: str, nome: str) -> str:
 
 def sistema() -> None:
     osr = dict(l.split("=", 1) for l in pathlib.Path("/etc/os-release").read_text().splitlines() if "=" in l)
-    ok = osr.get("VERSION_ID", "").strip('"') == "24.04"
+    ok = osr.get("VERSION_ID", "").strip('"') == "24.04" and not profilo_bwrap().startswith("MANCA")
     riga("sistema", "ok" if ok else "NO", f"{osr.get('PRETTY_NAME', '?').strip(chr(34))}; "
          f"{os.cpu_count()} CPU; {shutil.disk_usage('/srv').free // 2**30} GB liberi in /srv; "
          f"{sh(['claude', '--version']).stdout.strip()}; {sh(['codex', '--version']).stdout.strip()}; "
          f"{sh(['gh', '--version']).stdout.splitlines()[0] if sh(['gh', '--version']).stdout else 'gh ?'}; "
          f"{riga_versione(sh(['clang-tidy-18', '--version']).stdout, 'clang-tidy-18') if shutil.which('clang-tidy-18') else 'clang-tidy-18 assente'}; "
-         f"Qt {'6.12.0 presente' if pathlib.Path('/opt/qt/6.12.0/gcc_64').exists() else 'ASSENTE'}")
+         f"Qt {'6.12.0 presente' if pathlib.Path('/opt/qt/6.12.0/gcc_64').exists() else 'ASSENTE'}; "
+         f"AppArmor per la sandbox di Codex: {profilo_bwrap()}")
+
+
+def profilo_bwrap() -> str:
+    """Is the AppArmor profile of installa for the bwrap of Codex loaded (when Ubuntu needs it)?"""
+    try:
+        limit = pathlib.Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").read_text().strip()
+    except OSError:
+        return "non serve"
+    if limit != "1":
+        return "non serve"
+    try:
+        loaded = "macchina-codex-bwrap" in pathlib.Path("/sys/kernel/security/apparmor/profiles").read_text()
+    except OSError:
+        return "?"
+    return "caricato" if loaded else "MANCA (lancia installa)"
 
 
 def utenti() -> None:
@@ -285,10 +301,16 @@ def preverifica() -> None:
     clone = pathlib.Path("/srv/catene/codex/sonda-preverifica")
     shutil.rmtree(clone, ignore_errors=True)
     sh(["runuser", "-u", "agente-codex", "--", "git", "clone", "--quiet", "--depth", "1",
-        f"https://github.com/{REPO}.git", str(clone)])
-    head = sh(["git", "-C", str(clone), "rev-parse", "HEAD"]).stdout.strip()
+        f"https://github.com/{REPO}.git", str(clone)], cwd="/")
+    # As the owner of the clone: as root git refuses it (safe.directory) and HEAD is empty.
+    head = sh(["runuser", "-u", "agente-codex", "--", "git", "-C", str(clone), "rev-parse", "HEAD"],
+              cwd="/").stdout.strip()
+    if not head:
+        riga("pre-verifica uguale alla CI (prova-orchestratore)", "NO", "clone non riuscito o HEAD non letto")
+        shutil.rmtree(clone, ignore_errors=True)
+        return
     local = sh(["runuser", "-u", "agente-codex", "--", "bash", "-c",
-                f"cd {clone} && python3 -m unittest discover -s tests -t ."], timeout=900)
+                f"cd {clone} && python3 -m unittest discover -s tests -t ."], timeout=900, cwd="/")
     try:
         with urllib.request.urlopen(f"https://api.github.com/repos/{REPO}/commits/{head}/check-runs", timeout=30) as r:
             runs = json.loads(r.read())["check_runs"]

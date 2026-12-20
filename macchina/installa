@@ -12,7 +12,8 @@
 #                                       Runners → New self-hosted runner)
 #   ./installa --solo-codice            only copy the code of the machine (and
 #                                       reapply the read-only access of the
-#                                       osservatori group)
+#                                       osservatori group and the AppArmor
+#                                       profile of the Codex sandbox)
 #   ./installa --senza-rete-chiusa      skip the outbound filter (only if the
 #                                       Proxmox firewall already does it)
 set -euo pipefail
@@ -84,6 +85,42 @@ clis() {
   fi
   claude --version
   codex --version
+}
+
+# Ubuntu 24.04 lets an unprivileged program create a user namespace only
+# under an AppArmor profile that allows it (kernel.apparmor_restrict_
+# unprivileged_userns=1). The sandbox of Codex CLI is the bwrap shipped inside
+# its npm package: without this profile every command of Codex fails with
+# "bwrap: setting up uid map: Permission denied" (F0 probes, 20/12/2026).
+# Same pattern as Ubuntu's own profiles (chrome, 1password): it only gives that
+# one binary the right to create a namespace; the rest of the system keeps the
+# restriction.
+codex_bwrap_profile() {
+  cat <<'EOF'
+# Written by installa (tecnigrafo#1174, F0): the sandbox of Codex CLI may
+# create user namespaces. Only the bwrap inside the npm package of Codex.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile macchina-codex-bwrap /usr/local/lib/node_modules/@openai/codex/**/codex-resources/bwrap flags=(unconfined) {
+  userns,
+
+  include if exists <local/macchina-codex-bwrap>
+}
+EOF
+}
+
+apparmor_codex() {
+  say "AppArmor: namespace utente per la sandbox di Codex (bwrap)"
+  if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 1 ]; then
+    echo "namespace utente non limitati da AppArmor: niente da fare"
+    return 0
+  fi
+  codex_bwrap_profile > /etc/apparmor.d/macchina-codex-bwrap.new
+  apparmor_parser -Q -K /etc/apparmor.d/macchina-codex-bwrap.new
+  mv /etc/apparmor.d/macchina-codex-bwrap.new /etc/apparmor.d/macchina-codex-bwrap
+  apparmor_parser -r /etc/apparmor.d/macchina-codex-bwrap
+  echo "profilo caricato: $(grep -c macchina-codex-bwrap /sys/kernel/security/apparmor/profiles 2>/dev/null || echo ?)"
 }
 
 qt() {
@@ -353,12 +390,13 @@ main() {
   exec > >(tee -a "$LOG") 2>&1
   echo "installa, $(date -u +%FT%TZ)"
   case "${1:-}" in
-    --solo-codice) code; osservatori; sudoers; final_check; return ;;
+    --solo-codice) code; osservatori; apparmor_codex; sudoers; final_check; return ;;
     --runner) check_system; runner "${2:?url}" "${3:?token}" "${4:-}"; return ;;
   esac
   check_system
   packages
   clis
+  apparmor_codex
   qt
   users
   osservatori
