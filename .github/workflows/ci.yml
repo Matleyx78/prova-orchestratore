@@ -42,4 +42,8 @@ jobs:
         working-directory: macchina
         run: python3 -m unittest discover -s tests -t . -v
       - name: shellcheck degli script della macchina
-        run: shellcheck -e SC1091 macchina/installa macchina/bin/* macchina/sonde/*.sh macchina/guasti/*.sh scripts/dispatch.sh
+        run: shellcheck -e SC1091 macchina/installa macchina/bin/* macchina/sonde/*.sh macchina/guasti/*.sh macchina/tests/*.sh scripts/dispatch.sh
+      - name: Filtro di rete di installa controllato da nft
+        run: |
+          sudo apt-get install -y --no-install-recommends nftables
+          sudo bash macchina/tests/installa-nft.sh

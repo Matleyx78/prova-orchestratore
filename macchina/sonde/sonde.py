@@ -2,8 +2,8 @@
 """F0 probes of the machine (tecnigrafo#1174, F0; tecnigrafo#1165, T10).
 
 Run as root on the VM, after installa and the logins:
-    sudo /srv/macchina/sonde/tutte.sh            every probe
-    sudo python3 /srv/macchina/sonde/sonde.py <nome> [...]
+    sudo /srv/macchina/codice/sonde/tutte.sh            every probe
+    sudo python3 /srv/macchina/codice/sonde/sonde.py <nome> [...]
 
 Every probe prints one row of a Markdown table (probe, outcome, details) and
 the whole table goes to /var/log/macchina/sonde-<time>.md, ready to paste in

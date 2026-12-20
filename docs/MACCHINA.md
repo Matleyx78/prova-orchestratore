@@ -54,7 +54,12 @@ CI del repository pubblico finita
      per l'uso personale. La VM è tua e non condivisa: annota la tua lettura.
 2. **La VM** creata sul Proxmox con il messaggio della chat (Ubuntu 24.04 server,
    minimo 8 vCPU, 16 GB, 100 GB; firewall di Proxmox verso la LAN). `installa`
-   aggiunge dentro la VM lo stesso filtro in uscita, come seconda difesa.
+   aggiunge dentro la VM un filtro in uscita, come seconda difesa
+   (`/etc/nftables.d/macchina.nft`): blocca gli indirizzi privati IPv4 e IPv6
+   (ULA), il link-local e il multicast, tranne gateway e DNS; verso link-local
+   e multicast IPv6 lascia passare solo ICMPv6, che serve al neighbor
+   discovery. Gli indirizzi IPv6 globali della LAN restano al firewall di
+   Proxmox.
 
 ## F0: VM, utenti, rete, accessi, sonde
 

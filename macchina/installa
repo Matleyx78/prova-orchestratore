@@ -158,7 +158,10 @@ code() {
   chmod 755 /srv/macchina/bin.new /srv/macchina/bin.new/*
   rm -rf /srv/macchina/bin
   mv /srv/macchina/bin.new /srv/macchina/bin
-  git -C "$HERE" rev-parse HEAD > "$CODE/VERSIONE" 2>/dev/null || date -u +%FT%TZ > "$CODE/VERSIONE"
+  # safe.directory: without SUDO_UID (for example from systemd-run) git refuses
+  # a clone owned by another user, and VERSIONE would get the date.
+  git -c safe.directory="$(cd "$HERE/.." && pwd)" -C "$HERE" rev-parse HEAD > "$CODE/VERSIONE" 2>/dev/null \
+    || date -u +%FT%TZ > "$CODE/VERSIONE"
   echo "versione: $(cat "$CODE/VERSIONE")"
 }
 
@@ -200,35 +203,56 @@ EOF
   chmod 700 "$home"
 }
 
-network() {
-  say "rete: niente uscita verso la LAN tranne gateway e DNS (4.13)"
-  local gw dns allow=""
-  gw="$(ip -4 route show default | awk '/default/ {print $3; exit}')"
-  dns="$(resolvectl dns 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | sort -u | tr '\n' ' ')"
-  for a in $gw $dns; do allow="$allow$a, "; done
-  allow="${allow%, }"
-  install -d -m 755 /etc/nftables.d
-  cat > /etc/nftables.d/macchina.nft <<EOF
-# Written by installa. Outbound traffic to private addresses is dropped,
-# except the gateway and the DNS servers: the VM reaches the internet
-# (GitHub, OpenAI, Anthropic, packages) and nothing else at home.
+# The outbound filter of the VM (written to /etc/nftables.d/macchina.nft).
+# $1: the allowed private addresses (gateway and DNS), comma separated, or empty.
+nft_rules() {
+  local allow="$1" rule=""
+  # Built here, not inside ${…:+…} in the heredoc: bash would end that
+  # expansion at the first } and break the set.
+  [ -n "$allow" ] && rule="ip daddr { $allow } accept"
+  cat <<EOF
+# Written by installa (tecnigrafo#1174, 4.13). Outbound traffic to private,
+# link-local and multicast addresses is dropped, except the gateway and the
+# DNS servers: the VM reaches the internet (GitHub, OpenAI, Anthropic,
+# packages) and nothing else at home. ICMPv6 to link-local and multicast
+# stays open, or IPv6 neighbor discovery would break. IPv6 global addresses
+# of the LAN are left to the Proxmox firewall in front of the VM.
 table inet macchina {
   chain uscita {
     type filter hook output priority 0; policy accept;
     ct state established,related accept
     oifname "lo" accept
-    ${allow:+ip daddr { $allow } accept}
+    $rule
     ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } counter drop
+    ip daddr 224.0.0.0/4 counter drop
     ip6 daddr fc00::/7 counter drop
+    ip6 daddr fe80::/10 meta l4proto != ipv6-icmp counter drop
+    ip6 daddr ff00::/8 meta l4proto != ipv6-icmp counter drop
   }
 }
 EOF
+}
+
+network() {
+  say "rete: niente uscita verso la LAN tranne gateway e DNS (4.13)"
+  local gw dns allow="" a
+  gw="$(ip -4 route show default | awk '/default/ {print $3; exit}')"
+  dns="$(resolvectl dns 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | sort -u | tr '\n' ' ')"
+  for a in $gw $dns; do
+    case ", $allow" in *", $a, "*) ;; *) allow="$allow$a, " ;; esac
+  done
+  allow="${allow%, }"
+  install -d -m 755 /etc/nftables.d
+  # Rewritten every time: a file left broken by an earlier run is replaced.
+  nft_rules "$allow" > /etc/nftables.d/macchina.nft.new
+  nft -c -f /etc/nftables.d/macchina.nft.new
+  mv /etc/nftables.d/macchina.nft.new /etc/nftables.d/macchina.nft
   if ! grep -q 'nftables.d/macchina.nft' /etc/nftables.conf 2>/dev/null; then
     printf '\ninclude "/etc/nftables.d/macchina.nft"\n' >> /etc/nftables.conf
   fi
   nft -c -f /etc/nftables.conf
   systemctl enable nftables.service
-  nft list table inet macchina >/dev/null 2>&1 && nft delete table inet macchina
+  if nft list table inet macchina >/dev/null 2>&1; then nft delete table inet macchina; fi
   nft -f /etc/nftables.d/macchina.nft
   echo "consentiti: ${allow:-(nessuno: controlla gateway e DNS)}"
 }
@@ -273,7 +297,7 @@ Fatto. Prossimi passi (docs/MACCHINA.md, F0):
   sudo /srv/macchina/bin/accessi github-supervisore
   sudo /srv/macchina/bin/accessi github-agenti
   sudo /srv/macchina/bin/accessi stato
-  sudo /srv/macchina/sonde/tutte.sh
+  sudo /srv/macchina/codice/sonde/tutte.sh
 EOF
 }
 
@@ -297,4 +321,7 @@ main() {
   final_check
 }
 
-main "$@"
+# Sourced by the tests (macchina/tests/installa-nft.sh): only the functions.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi
