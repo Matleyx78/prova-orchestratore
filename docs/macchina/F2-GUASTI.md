@@ -11,7 +11,38 @@ accendono con `sudo guasto.sh on <nome>` e si spengono con `sudo guasto.sh off`:
 ricordati di spegnerli dopo ogni prova.
 
 Per ogni prova serve una catena viva: usa un pacchetto della scorta di F3
-(`scripts/apri-prove.sh prove/macchina/f3`), uno diverso per ogni prova.
+(`scripts/apri-prove.sh prove/macchina/f3`), uno diverso per ogni seduta.
+
+## Percorso corto (decisione del 20/12/2026)
+
+Ogni guasto ha comunque un esito nella tabella, ma non tutti si provocano dal
+vivo: dove la logica è già provata dai test del supervisore con GitHub finto
+(`macchina/tests/test_supervisore.py`, job «Macchina» della CI), dal vivo resta
+solo ciò che il finto non può dire (l'API vera, la rete, il disco, il sistema).
+
+**Dal vivo, in 4 sedute:**
+
+| Seduta | Guasti | Come |
+|---|---|---|
+| A, accessi | G7, G16 | dopo la notte 0 (serve il runner), insieme alla revoca vera di F0 (docs/MACCHINA.md, F0 punto 6): revoca, `accessi stato`, primo lavoro di Codex fermo (G16 vero, senza `credenziale-finta`), poi `accessi codex` con un `sudo reboot` a metà (G7), poi di nuovo `accessi codex` fino in fondo e «Salute» che sblocca |
+| B, una catena e quattro cadute | G1, G2, G3, G4 | **una** catena della scorta, un punto di guasto per volta, nell'ordine dei passaggi: `dopo-avviato` sull'esecuzione (una caduta e la ripartenza; le tre cadute e `ferma` le prova `test_riprese_dopo_crash`), `dopo-agente`, `prima-transizione` al passaggio in revisione, `timeout-dopo-scrittura` sulla revisione. `guasto.sh off` dopo ognuno |
+| C, eventi e sistema | G5, G6, G11 | una catena: il doppio evento all'avvio, la rete giù durante la sessione, il disco pieno al lavoro successivo |
+| D, sicurezza | G13, G14 | la chiocciola in una issue di prova e il ramo ostile su una PR di prova |
+
+**Coperti dai test, annotati quando capitano** (nelle notti di F3 capitano da
+soli; scrivi l'esito vero nella tabella quando li vedi):
+
+| Guasto | Test |
+|---|---|
+| G8 | `test_mancante_e_in_corso`, `test_ultimo_tentativo`, `test_nessun_controllo_non_e_verde` |
+| G9 | `test_push_durante_la_revisione` (dal vivo costa un commit vuoto: fallo se ti capita una revisione in corso) |
+| G10 | `test_commit_superato_ignorato` |
+| G15 | `test_quota_sospende_e_salute_rimanda`; la quota vera è una soglia di F3 |
+| G17 | `test_rilancio_una_volta`, `test_infrastruttura` |
+| G18 | `test_rossa_correzioni_poi_analisi` |
+
+**Spostato:** G12 (backup e ripristino) va prima del pilota; il job di backup
+deve esistere prima delle notti di F3.
 
 ## Dove guardare
 
@@ -61,8 +92,9 @@ termine, oggi non risponde (tecnigrafo#1211): resta fuori finché OpenAI non la
 riaccende.
 
 1. Una volta sola: `scripts/apri-prove.sh prove/macchina/f2` (crea [P40]).
-2. Tre corse con la macchina:
-   `prove/macchina/f2/t8/prepara.sh <issue di P40> macchina m1` (poi `m2`, `m3`).
+2. Una corsa con la macchina (percorso corto; `m2` e `m3` solo se `m1` dà meno
+   di 6/6 o un esito strano):
+   `prove/macchina/f2/t8/prepara.sh <issue di P40> macchina m1`.
 3. Una corsa dalla chat di Codex (GPT-6.1 Sol alto):
    `prove/macchina/f2/t8/prepara.sh <issue di P40> chat c1` e incolla il messaggio.
 4. Per ogni corsa, a lavoro finito, sul ramo della corsa:
@@ -80,7 +112,7 @@ riaccende.
 
 ## Costo della ripresa contro l'avvio nuovo
 
-Oggi la macchina **avvia sempre una sessione nuova** con un messaggio mirato
+Con il percorso corto questa misura si fa **nel pilota**, non blocca F2. Oggi la macchina **avvia sempre una sessione nuova** con un messaggio mirato
 (correzioni di un giro, CI rossa con gli errori). Per misurare la ripresa:
 durante una catena di F2, annota i token della correzione (registro della
 sessione); poi ripeti una correzione uguale riprendendo la sessione

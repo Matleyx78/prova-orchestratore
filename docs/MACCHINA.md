@@ -40,6 +40,26 @@ CI del repository pubblico finita
    └─ ci-finita.yml ── repository_dispatch "ci-finita" ──► supervisore ci → passaggio, correzione, rilancio o analisi
 ```
 
+## Percorso corto verso il pilota (decisione del 20/12/2026)
+
+Il responsabile ha deciso di accorciare F1–F3 senza togliere nessuna delle
+garanzie che contano: catene complete senza interventi, guasti, notti, quota,
+rinnovo degli accessi. Cambia **come** le si prova, non **che cosa**: ciò che i
+test del supervisore provano già con GitHub finto non si ripete dal vivo, e le
+prove che hanno bisogno di tempo si fanno in parallelo invece che in fila.
+
+| Fase | Prima (tecnigrafo#1174, sezione 9) | Ora |
+|---|---|---|
+| F1 | 3 catene di fila senza interventi | uguale, ma le 3 catene partono la sera stessa della fine di F0 (**notte 0**) |
+| F2 | 17 guasti dal vivo, uno per prova, T8 con 3+1 corse, misura della ripresa | 11 guasti dal vivo in 4 sedute (G1–G4 su **una** catena; G7 e G16 insieme alla revoca vera di F0, dopo la notte 0); gli altri 6 sono coperti dai test e si annotano quando capitano nelle notti; T8 con una corsa della macchina e una della chat; la ripresa si misura nel pilota (dettagli in [F2-GUASTI.md](macchina/F2-GUASTI.md)) |
+| F3 | una settimana di notti, ripristino di quota e rinnovo reale dell'accesso di Codex obbligatori, riepiloghi ntfy | **4 notti** senza interventi, con 3 runner; quota vera obbligatoria (se non finisce da sola, G15 con `quota-finta` e la prima vera si guarda nel pilota); il rinnovo automatico di Codex, se non capita, si guarda nel pilota; ntfy sospeso, fuori dalla soglia |
+| G12 | ripristino da backup in F2 | job di backup sul Proxmox **prima delle notti**; prova di ripristino **prima del pilota** |
+| F4 | preparato dopo F3 | preparato **durante** F2 e F3 (vedi «Preparare il pilota»), così parte il giorno dopo l'ultima notte |
+
+Perché il rinnovo dell'accesso di Codex non blocca più: se fallisce, il danno è
+una notte persa, non un merge sbagliato, e quel ramo (avvii sospesi, allarme,
+sblocco con l'accesso rifatto) è già provato dalla revoca vera di F0 e da G16.
+
 ## Prima di F0
 
 1. **Condizioni d'uso dei piani** (tecnigrafo#1174, sezione 10). Da leggere e
@@ -119,7 +139,8 @@ Si passa a F1 quando **ogni sonda ha un esito scritto nella tecnigrafo#1165
    scrive il registro, metti `modello_non_verificato = "avvisa"` in
    `/etc/macchina/macchina.toml`, annotalo nella #1165 e aprilo come punto da
    chiudere prima di F3.
-6. **Revoca vera di un accesso** (a mano): dalla pagina di sicurezza
+6. **Revoca vera di un accesso** (a mano; serve il runner di F1, quindi si fa
+   dopo la notte 0, insieme a G7 e G16: F2-GUASTI.md, seduta A): dalla pagina di sicurezza
    dell'account ChatGPT disconnetti le sessioni, poi
    `sudo /srv/macchina/bin/accessi stato` deve dire NO per Codex e il primo
    lavoro di Codex deve fermarsi con «accesso di codex da rifare». Rifai
@@ -155,7 +176,9 @@ Si passa a F2 con **3 catene complete di fila senza interventi operativi**
    - Nelle impostazioni di Codex sul web **stacca** questo repository (anche
      la revisione automatica delle PR): in `locale` gli agenti li avvia solo la
      macchina (4.12).
-5. **Le issue di F1** e il via:
+5. **Le issue di F1** e il via, la sera stessa della fine di F0 (**notte 0**):
+   la mattina dopo si guarda com'è andata. Crea subito anche la scorta di F2 e
+   F3 (`scripts/apri-prove.sh prove/macchina/f3`).
    ```sh
    scripts/apri-prove.sh prove/macchina/f1
    scripts/avvia.sh <numero di [P30]> "Prova F1, catena 1."
@@ -186,10 +209,14 @@ Copione e tabella in [docs/macchina/F2-GUASTI.md](macchina/F2-GUASTI.md).
 Prima crea la scorta: `scripts/apri-prove.sh prove/macchina/f3` (le stesse
 issue servono a F2 e a F3).
 
-## F3: tre runner, riepiloghi, sentinella, una settimana di notti
+## F3: tre runner, sentinella, quattro notti
 
-Si passa a F4 con **una settimana di notti senza interventi operativi, con
-almeno un ripristino di quota e un rinnovo reale dell'accesso di Codex**.
+Si passa a F4 con **4 notti senza interventi operativi, con almeno un arresto
+per quota e la ripresa al ripristino** (vera; se in 4 notti la quota non
+finisce mai, G15 con `quota-finta` e la prima quota vera si guarda nel
+pilota). Il **rinnovo automatico dell'accesso di Codex** si annota se capita;
+se no, si guarda nel pilota (vedi «Percorso corto»). Prima delle notti: il job
+di backup della VM sul Proxmox (G12) esiste.
 
 1. **Due runner in più** sulla stessa VM (prima controlla RAM e CPU con le
    misure di F1 e F2, 4.1):
@@ -232,15 +259,41 @@ almeno un ripristino di quota e un rinnovo reale dell'accesso di Codex**.
    3. riconcilia: per ogni catena con un marcatore «avviato» o «attesa-ci»
       riavvia a mano l'ultimo passaggio;
    4. per tornare in `locale`: stessa cosa al contrario.
-5. **Le notti**: la sera avvia 6–8 pacchetti della scorta
+5. **Le notti** (4): la sera avvia 6–8 pacchetti della scorta
    (`scripts/avvia.sh <n> "Prova F3, notte <data>."`), la mattina leggi il
    riepilogo delle 7 (senza ntfy: il log del workflow «Riepilogo» e la issue
    «Stato della macchina»), unisci le `pronta`, annota nella #1165: catene chiuse,
-   interventi operativi, quota, eventuali arresti e loro motivo.
+   interventi operativi, quota, eventuali arresti e loro motivo, e i guasti di
+   F2 che sono capitati da soli (G8, G9, G10, G17, G18: vedi F2-GUASTI.md).
 6. **Correzioni di `unisci.py`** (4.8): riguardano Tecnigrafo e solid-space,
    non questo repository (qui non c'è `unisci.py`). La parte sulla `decisione`
    nella issue collegata è già in Tecnigrafo dalla #1143; resta «il verbale
    riferito allo stato rivisto», da portare insieme al pilota (F4).
+
+## Preparare il pilota durante F2 e F3
+
+Il pilota (F4, D10) è una catena dei repository veri, anche a tappa aperta,
+con ADR e regole scritti **prima**. Si prepara mentre girano le prove, così
+non aspetta la fine di F3:
+
+1. **ADR nuovo**, AGENTS.md, `docs/agenti/catena.md` e guida di Tecnigrafo con
+   le regole della macchina (D2, D5–D9, D11, D12): una PR in Tecnigrafo,
+   unita prima del pilota.
+2. **`macchina.toml`**: la voce `[repository."Matleyx78/tecnigrafo"]` con
+   `controlli_attesi`, `preverifica` e `ramo_principale`, provata su un
+   commit di `main` (la pre-verifica dà lo stesso esito della CI, come la
+   sonda `preverifica`).
+3. **Workflow in Tecnigrafo**: `ci-finita.yml`, `decisione.yml`, `riavvia.yml`
+   e i produttori di lavoro (`passa.sh`, `avvia.sh`, «Dopo il merge», la
+   sentinella, `claude.yml`) che leggono `MOTORE_CATENA`; segreti
+   `MACCHINA_DISPATCH_TOKEN` e `MACCHINA_RUNNER_TOKEN`, variabile
+   `MACCHINA_REPO`. `MOTORE_CATENA` resta `github` fino al giorno del pilota.
+4. **Token**: i token del supervisore e degli agenti allargati a Tecnigrafo
+   (stessi permessi di `prova-orchestratore`), poi `accessi github-*` di nuovo.
+5. **Ripristino di prova** (G12) dal backup del Proxmox.
+6. Il giorno del pilota: Codex sul web staccato da Tecnigrafo (anche la
+   revisione automatica), poi **per ultima** `MOTORE_CATENA` = `locale` in
+   Tecnigrafo.
 
 ## Controllare la macchina senza sudo (gruppo `osservatori`)
 
