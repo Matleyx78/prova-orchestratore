@@ -252,6 +252,51 @@ def preverifica() -> None:
     shutil.rmtree(clone, ignore_errors=True)
 
 
+def cloud_codex() -> None:
+    """Start a Codex Cloud task from the CLI with a chosen model (codex exec --cloud).
+
+    A possible way around the mentions that no longer start tasks
+    (tecnigrafo#1211): if it works, a script can open cloud tasks with the
+    model and effort of the plan. Needs CODEX_CLOUD_ENV, the id of the cloud
+    environment of prova-orchestratore (Codex on the web, Settings →
+    Environments: the id is in the page address).
+    """
+    env_id = os.environ.get("CODEX_CLOUD_ENV", "")
+    if not env_id:
+        riga("codex: task su Codex Cloud dalla CLI (--cloud)", "saltata",
+             "manca CODEX_CLOUD_ENV (id dell'ambiente cloud di prova-orchestratore)")
+        return
+    cfg = configurazione.Modelli.da_file(CODICE / "modelli.toml")
+    model = cfg.scegli("codex", "esecuzione", "media").modello
+    clone = pathlib.Path("/srv/catene/codex/sonde")
+    if not (clone / ".git").exists():
+        sh(["runuser", "-u", "agente-codex", "--", "git", "clone", "--quiet",
+            f"https://github.com/{REPO}.git", str(clone)])
+    word = uuid.uuid4().hex[:8]
+    prompt = (f"Sonda della macchina (tecnigrafo#1174): non modificare file, non aprire pull request, "
+              f"non commentare su GitHub. Rispondi solo con la parola {word}.")
+    started = dt.datetime.now()
+    res = sh(["runuser", "-u", "agente-codex", "--", "env", "HOME=/home/agente-codex",
+              "CODEX_HOME=/var/lib/agente-codex/codex", "PATH=/usr/local/bin:/usr/bin:/bin",
+              "codex", "exec", "--cloud", "--env", env_id, "-m", model, "-p", "catena-medium",
+              "--json", "-C", str(clone), prompt], timeout=1800)
+    let = agenti.Lettura("codex", configurazione.Scelta(model, "medium", "sonda"))
+    let.leggi_righe(res.stdout.splitlines())
+    kinds = sorted({json.loads(l).get("type", "?") for l in res.stdout.splitlines()
+                    if l.strip().startswith("{")})
+    seconds = int((dt.datetime.now() - started).total_seconds())
+    log = pathlib.Path("/var/log/macchina") / f"sonda-cloud-{started:%H%M%S}.txt"
+    log.write_text(res.stdout + "\n--- stderr ---\n" + res.stderr, encoding="utf-8")
+    answered = word in res.stdout
+    riga("codex: task su Codex Cloud dalla CLI (--cloud)",
+         "da vedere" if res.returncode == 0 else "NO",
+         f"uscita {res.returncode} in {seconds} s; risposta {'arrivata' if answered else 'non arrivata'}; "
+         f"thread {let.sessione or '?'}; eventi {', '.join(kinds) or 'nessuno'}; "
+         f"errori: {' / '.join(e[:100] for e in let.errori[:2]) or (res.stderr.strip()[-200:] or 'nessuno')}; "
+         f"uscita completa in {log}. Da annotare a mano: il task compare su Codex sul web? con quale "
+         f"modello e impegno (richiesti {model} e medium)? il comando aspetta la fine del task o si stacca?")
+
+
 PROBES = {
     "sistema": sistema, "utenti": utenti, "rete": rete, "accessi": accessi,
     "modello-codex": lambda: modello("codex"), "modello-claude": lambda: modello("claude"),
@@ -259,6 +304,7 @@ PROBES = {
     "ripresa-codex": lambda: ripresa("codex"), "ripresa-claude": lambda: ripresa("claude"),
     "sandbox-codex": lambda: sandbox("codex"), "sandbox-claude": lambda: sandbox("claude"),
     "credenziale": credenziale_assente, "claude-init": claude_init, "preverifica": preverifica,
+    "cloud-codex": cloud_codex,
 }
 
 

@@ -88,8 +88,15 @@ Si passa a F1 quando **ogni sonda ha un esito scritto nella tecnigrafo#1165
 4. **Sonde** (una decina di sessioni brevi, poca quota):
    ```sh
    sudo PROXMOX_IP=<ip del Proxmox> ALTRI_IP="<ip di un PC> <ip della stampante>" \
-     /srv/macchina/codice/sonde/tutte.sh
+     CODEX_CLOUD_ENV=<id dell'ambiente cloud> /srv/macchina/codice/sonde/tutte.sh
    ```
+   `CODEX_CLOUD_ENV` serve solo alla sonda «task su Codex Cloud dalla CLI»: è
+   l'id dell'ambiente di `prova-orchestratore` su Codex sul web (*Settings →
+   Environments*, nell'indirizzo della pagina). La sonda prova `codex exec
+   --cloud` con il modello scelto, come possibile via d'uscita dalle menzioni
+   che non avviano più task (tecnigrafo#1211). Senza la variabile viene
+   saltata. Dopo la sonda guarda su Codex sul web se il task c'è, con quale
+   modello e impegno, e annotalo nella riga.
    La tabella va in `/var/log/macchina/sonde-*.md`: incollala nella
    tecnigrafo#1165 come esito della T10. Le righe «da vedere» le giudichi tu
    (per esempio che cosa dice l'init di Claude con impostazioni rotte, o se la
