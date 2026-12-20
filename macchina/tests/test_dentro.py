@@ -43,6 +43,19 @@ class RegistroTest(unittest.TestCase):
         self.assertEqual(got["modelli"], ["claude-opus-5-5"])
         self.assertEqual(got["impegni"], ["high"])
 
+    def test_claude_errore_sintetico(self) -> None:
+        """Claude's own error messages carry the model "<synthetic>": not a model used (F0 probe)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = pathlib.Path(tmp) / ".claude" / "projects" / "-srv-catene-x"
+            proj.mkdir(parents=True)
+            (proj / "s-2.jsonl").write_text("\n".join([
+                json.dumps({"type": "assistant", "message": {"model": "claude-inesistente-9"}, "params": {"effort": "medium"}}),
+                json.dumps({"type": "assistant", "message": {"model": "<synthetic>"}}),
+            ]))
+            with mock.patch.dict(os.environ, {"HOME": tmp}):
+                got = dentro.read_log("claude", "s-2")
+        self.assertEqual(got["modelli"], ["claude-inesistente-9"])
+
     def test_nessun_registro(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(dentro, "CODEX_HOME", pathlib.Path(tmp)):
             self.assertFalse(dentro.read_log("codex", "zzz")["letto"])
@@ -121,6 +134,15 @@ class AvviaTest(unittest.TestCase):
         self.assertNotIn(tok, testo)
         self.assertNotIn(pat, testo)
         self.assertIn("GH_TOKEN=" + agenti.OSCURATO, testo)
+
+
+class ModelloSinteticoTest(unittest.TestCase):
+    def test_sintetico_non_e_un_modello_diverso(self) -> None:
+        let = agenti.Lettura("claude", configurazione.Scelta("claude-opus-5-5", "high", "t"))
+        let.modelli_registro = {"claude-opus-5-5", "<synthetic>"}
+        self.assertTrue(let.modello_ok())
+        let.modelli_registro = {"<synthetic>"}
+        self.assertIsNone(let.modello_ok())
 
 
 class OscuraTest(unittest.TestCase):

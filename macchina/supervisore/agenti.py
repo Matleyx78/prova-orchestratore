@@ -111,7 +111,7 @@ class Lettura:
 
     def modello_ok(self) -> Optional[bool]:
         """True/False when the model could be read, None when it could not."""
-        seen = set(self.modelli_visti) | set(self.modelli_registro)
+        seen = (set(self.modelli_visti) | set(self.modelli_registro)) - {"<synthetic>"}
         if self.modello_init:
             seen.add(self.modello_init)
         if not seen:
