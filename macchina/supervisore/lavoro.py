@@ -169,6 +169,12 @@ def esegui(amb: Ambiente, ev: dict) -> str:
         if ruolo in RUOLI_SU_PR and (not pr or pr["number"] != ev["pr"]):
             pr = amb.gh.call("GET", f"/repos/{repo}/pulls/{ev['pr']}")
         sha_inizio = pr["head"]["sha"] if pr else None
+        # After crashed runs, a new commit counts from the start of the first
+        # of them: a run that died after the agent may have published already
+        # (G2, F2). Only the check "nothing new" uses it.
+        sha_base = sha_inizio
+        if crashes and not opz.get("riavvio"):
+            sha_base = [m for m in ch.marcatori if m.id == job_id][-crashes].sha
         posto = pr["number"] if pr else issue
         marker = protocollo.Marcatore(
             id=job_id, catena=f"{repo}#{issue}", pr=pr["number"] if pr else None, ruolo=ruolo,
@@ -212,7 +218,7 @@ def esegui(amb: Ambiente, ev: dict) -> str:
         if guasti.acceso("credenziale-finta"):
             lettura.credenziale = True
 
-        return _dopo(amb, ev, ch, marker, prec, scelta, lettura, sha_inizio, ora)
+        return _dopo(amb, ev, ch, marker, prec, scelta, lettura, sha_inizio, ora, sha_base)
 
 
 RIPRESA = re.compile(r"^\s*\**\s*Ripresa dopo la decisione", re.MULTILINE)
@@ -256,7 +262,7 @@ def _ferma(amb: Ambiente, ch: catena_mod.Catena, job_id: str, ruolo: str, giro: 
 
 def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Marcatore, prec,
           scelta: configurazione.Scelta, lettura: agenti.Lettura, sha_inizio: Optional[str],
-          inizio: dt.datetime) -> str:
+          inizio: dt.datetime, sha_base: Optional[str]) -> str:
     repo, issue, ruolo, giro, agente = ev["repo"], ev["issue"], ev["ruolo"], ev["giro"], ev["agente"]
     opz = ev.get("opzioni") or {}
     riga = lettura.riga_modello()
@@ -335,7 +341,7 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
         if not ch.pr:
             return _incompleto(amb, ev, ch, marker, prec, scelta, righe, "nessuna pull request aperta")
         head = ch.pr["head"]["sha"]
-        if head == sha_inizio:
+        if head == sha_base:
             return _incompleto(amb, ev, ch, marker, prec, scelta, righe, "nessun commit nuovo pubblicato")
         if esito.get("sha") and esito["sha"] != head:
             righe.append(f"lo SHA dichiarato ({esito['sha'][:7]}) non è l'ultimo della PR ({head[:7]}): vale quello della PR")

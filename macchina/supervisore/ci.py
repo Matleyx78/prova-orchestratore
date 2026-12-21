@@ -57,6 +57,13 @@ def _una(amb: Ambiente, repo: str, issue: int, number: int, sha: str, rcfg: dict
             break
     if waiting is None or ch.ultimo(waiting.id) != waiting:
         return f"#{number}: nessun lavoro in attesa della CI di {sha[:7]}"
+    if ch.marcatori[-1] is not waiting:
+        # A run died after sending the next job and before closing the wait
+        # (G3, F2), and that job has already started: close the wait only.
+        # Counting the rounds again would send a second review.
+        scrivi(amb, number, repo, waiting.con(stato="concluso"),
+               f"CI di {sha[:7]}: il lavoro successivo era già partito", [], waiting)
+        return f"#{number}: lavoro successivo già partito"
 
     runs = list(amb.gh.pages(f"/repos/{repo}/commits/{sha}/check-runs"))
     res = verde.valuta(sha, runs, rcfg["controlli_attesi"], ev.get("annotazioni") or [])
