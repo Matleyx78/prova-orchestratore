@@ -3,7 +3,7 @@
 Copione della fase F2 della macchina (tecnigrafo#1174, sezione 9). Per ogni
 guasto: come provocarlo, che cosa deve succedere, dove guardare. Si passa a F3
 quando **ogni guasto si chiude da solo o con l'allarme giusto, senza doppi
-esecutori né merge senza condizioni**.
+esecutori né merge senza condizioni** (G19 escluso: si prova in F3, vedi sotto).
 
 Gli script sono sulla VM in `/srv/macchina/codice/guasti/` (in questo
 repository in `macchina/guasti/`). I punti di guasto del supervisore si
@@ -37,7 +37,7 @@ soli; scrivi l'esito vero nella tabella quando li vedi):
 | G8 | `test_mancante_e_in_corso`, `test_ultimo_tentativo`, `test_nessun_controllo_non_e_verde` |
 | G9 | `test_push_durante_la_revisione` (dal vivo costa un commit vuoto: fallo se ti capita una revisione in corso) |
 | G10 | `test_commit_superato_ignorato` |
-| G15 | `test_quota_sospende_e_salute_rimanda`; la quota vera è una soglia di F3 |
+| G15 | `test_quota_sospende_e_salute_rimanda`; se nelle notti di F3 la quota vera non finisce, `quota-finta` **una volta** durante F3 (sospensione, coda e ripresa da «Salute» sulla VM); il riconoscimento del messaggio vero si guarda nel pilota (decisione del 21/12/2026) |
 | G17 | `test_rilancio_una_volta`, `test_infrastruttura` |
 | G18 | `test_rossa_correzioni_poi_analisi` |
 
@@ -66,10 +66,10 @@ deve esistere prima delle notti di F3.
 
 | # | Guasto | Come provocarlo | Atteso | Esito |
 |---|---|---|---|---|
-| G1 | Caduta fra due scritture | `sudo guasto.sh on dopo-avviato`, poi avvia la catena | il job esce dopo «avviato». Rimanda lo stesso evento con `scripts/dispatch.sh <issue> - esecuzione 0 <agente> G1` (senza `RIAVVIO`; da solo lo fa «Salute» dopo il tempo del ruolo): riparte con `tentativo=2`, poi 3; alla quarta volta, dopo 3 cadute di fila, `ferma` e notifica | |
-| G2 | Caduta dopo l'agente | `sudo guasto.sh on dopo-agente` | il lavoro pubblicato resta; il tentativo successivo ricomincia da GitHub (stesso ramo, PR già aperta) senza doppioni | |
-| G3 | Caduta fra il passaggio e il marcatore | `sudo guasto.sh on prima-transizione` | il lavoro successivo è già partito; quando il job interrotto si ripete, non lo manda due volte (lo stesso id dice «già fatto») | |
-| G4 | Timeout dopo una scrittura riuscita | `sudo guasto.sh on timeout-dopo-scrittura` | il commento c'è una volta sola; alla ripetizione `e_nuovo` lo riconosce e non lo riscrive | |
+| G1 | Caduta fra due scritture | `sudo guasto.sh on dopo-avviato`, poi avvia la catena | il job esce dopo «avviato». Rimanda lo stesso evento con `scripts/dispatch.sh <issue> - esecuzione 0 <agente> G1` (senza `RIAVVIO`; da solo lo fa «Salute» dopo il tempo del ruolo): riparte con `tentativo=2`, poi 3; alla quarta volta, dopo 3 cadute di fila, `ferma` e notifica | ok (21/12, #83): job uscito dopo «avviato» (tentativo 1, nessuna sessione); rimandato con `dispatch.sh`, ripartito con il tentativo 2. Le tre cadute e `ferma` restano a `test_riprese_dopo_crash` |
+| G2 | Caduta dopo l'agente | `sudo guasto.sh on dopo-agente` | il lavoro pubblicato resta; il tentativo successivo ricomincia da GitHub (stesso ramo, PR già aperta) senza doppioni | ok (21/12, #83) dopo la correzione #107: il tentativo 2 ha aperto la PR #108 ed è caduto; al tentativo 3 l'agente non ha pubblicato niente di nuovo («lavoro già completo»), una sola PR, «attesa-ci». Prima della #107 sarebbe stata escalation e poi `ferma` (`test_caduta_dopo_agente_lavoro_gia_pubblicato`) |
+| G3 | Caduta fra il passaggio e il marcatore | `sudo guasto.sh on prima-transizione` | il lavoro successivo è già partito; quando il job interrotto si ripete, non lo manda due volte (lo stesso id dice «già fatto») | ok (21/12, #83) dopo la correzione #107: con la CI già verde il passaggio è avvenuto nel job dell'esecuzione, uscito con l'attesa aperta. Il job interrotto ripetuto: «già fatto». L'avviso «CI finita» ripetuto dopo la revisione (Re-run del «CI finita» di questo repository: mostra lo SHA di `main` ma manda quello della CI): «il lavoro successivo era già partito», attesa chiusa, nessuna revisione giro 2. Prima della #107 mandava una seconda revisione (`test_caduta_prima_del_marcatore_ripetuta_dopo_la_revisione`) |
+| G4 | Timeout dopo una scrittura riuscita | `sudo guasto.sh on timeout-dopo-scrittura` | il commento c'è una volta sola; alla ripetizione `e_nuovo` lo riconosce e non lo riscrive | ok (21/12, #83): acceso durante la revisione; commento di chiusura una volta, poi il timeout; «Re-run failed jobs»: «già fatto», nessun commento. Effetto collaterale: si perde la notifica «PR pronta», che viene dopo il commento |
 | G5 | Due eventi uguali | `guasti/doppio-evento.sh <issue> - esecuzione 0 <agente>` (dal tuo PC, con `gh` collegato) | una sola sessione d'agente; il secondo job dice «già fatto» o aspetta il blocco e poi «già fatto» | |
 | G6 | Rete partita con la VM viva | durante una sessione: `sudo guasti/rete-github.sh 20` | la sessione fallisce o finisce senza pubblicare: tentativo nuovo (escalation) o `ferma`; nessun secondo esecutore. La sentinella vede il runner offline solo se la rete resta giù oltre il suo giro | |
 | G7 | Riavvio durante il rinnovo dell'accesso | riavvia la VM (`sudo reboot`) durante `sudo accessi codex` | dopo il riavvio `accessi stato` dice lo stato vero; un accesso a metà non sblocca gli avvii | ok (20/12, #82): `accessi codex` cancella l'accesso vecchio all'inizio, quindi dopo il riavvio lo stato è «NO, Not logged in» e «Salute» lascia il blocco con la notifica «Accesso da rifare» |
@@ -88,6 +88,28 @@ deve esistere prima delle notti di F3.
 Tolta dopo la decisione del 12 dicembre (D11): «scambio dei ruoli fino al
 merge». Con D11 un lavoro incompleto ha **un** nuovo tentativo con l'impegno più
 alto, poi si ferma per il responsabile: lo provano G1 e G18.
+
+## G19: dipendenza fra i due repository senza puntatore
+
+Guasto della sezione 9 della tecnigrafo#1174 rimasto fuori dal copione
+(commento del 20/12/2026 nella #1174). Decisioni del 21/12/2026: si prova con
+un **secondo repository di prova**, piccolo e pubblico, montato come
+sottomodulo `third_party/solid-space` in questo repository, con un [P] di qua
+che dipende da un [P] di là; si sviluppa e si prova **durante le notti di F3**
+ed è condizione per il **pilota**, non per F3. Regola del puntatore: quella che
+Tecnigrafo ha già (ADR 0030, punto 9), cioè la riga
+`**Sottomodulo di solid-space:** <commit>` nella issue del pacchetto, scritta
+solo da `dipendenze.py` (`sottomodulo.yml`, primo passo di `liberati.yml`);
+il pacchetto liberato lo avvia `liberati.yml` con `avvia.sh`; il supervisore
+aggiunge solo una guardia.
+
+| # | Guasto | Come provocarlo | Atteso | Esito |
+|---|---|---|---|---|
+| G19 | Dipendenza senza puntatore | avvia il [P] di qua prima che la riga del sottomodulo sia scritta: una volta con `scripts/avvia.sh`, una volta con `scripts/dispatch.sh` (un evento che non passa da `avvia.sh`, come la coda o «Dopo il merge») | `avvia.sh` rifiuta; l'evento diretto non avvia l'agente: commento «aspetta il puntatore», lavoro in coda, e «Salute» lo rimanda quando la riga c'è; il sottomodulo lo sposta l'esecutore nella sua PR, e il controllo del puntatore lo verifica | da fare nelle notti di F3 |
+
+Serve prima, in questo repository: il secondo repository e il sottomodulo,
+una versione ridotta di `dipendenze.py`, `sottomodulo.yml`, `puntatore.yml` e
+`liberati.yml` di Tecnigrafo, e la guardia nel supervisore.
 
 ## T8: pacchetto campione con sei [bloccante]
 

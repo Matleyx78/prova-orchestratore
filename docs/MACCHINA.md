@@ -281,7 +281,9 @@ di backup della VM sul Proxmox (G12) esiste.
 ## Preparare il pilota durante F2 e F3
 
 Il pilota (F4, D10) è una catena dei repository veri, anche a tappa aperta,
-con ADR e regole scritti **prima**. Si prepara mentre girano le prove, così
+con ADR e regole scritti **prima**, sulla **stessa coppia di tappe** di
+Tecnigrafo e solid-space (solid-space#476, punto 7): parte quando sono pronti
+tutti e due. Si prepara mentre girano le prove, così
 non aspetta la fine di F3:
 
 1. **ADR nuovo**, AGENTS.md, `docs/agenti/catena.md` e guida di Tecnigrafo con
@@ -299,9 +301,25 @@ non aspetta la fine di F3:
 4. **Token**: i token del supervisore e degli agenti allargati a Tecnigrafo
    (stessi permessi di `prova-orchestratore`), poi `accessi github-*` di nuovo.
 5. **Ripristino di prova** (G12) dal backup del Proxmox.
-6. Il giorno del pilota: Codex sul web staccato da Tecnigrafo (anche la
-   revisione automatica), poi **per ultima** `MOTORE_CATENA` = `locale` in
-   Tecnigrafo.
+6. **solid-space** (decisioni del 21/12/2026 nella tecnigrafo#1174):
+   1. la prova della dipendenza in questo repository, durante le notti di F3:
+      secondo repository di prova come sottomodulo, G19 e la guardia del
+      supervisore ([F2-GUASTI.md](macchina/F2-GUASTI.md), «G19»);
+   2. la voce `[repository."Matleyx78/solid-space"]` in `macchina.toml`
+      (controlli attesi, pre-verifica, ramo principale), provata come al
+      punto 2;
+   3. i workflow di solid-space in modalità `locale` (solid-space#476,
+      punto 6), con gli stessi segreti e la stessa variabile del punto 3;
+   4. i token del supervisore e degli agenti allargati anche a solid-space;
+   5. il merge bloccato senza «Verbale della revisione del contratto»
+      (solid-space#476, punto 1): il flusso [CN] non è mai passato dalla
+      macchina;
+   6. il «Dopo il merge» di solid-space avvia `liberati.yml` di Tecnigrafo,
+      così il pacchetto liberato non aspetta il `cron` di GitHub (token e
+      permessi da decidere qui).
+7. Il giorno del pilota: Codex sul web staccato da Tecnigrafo e da
+   solid-space (anche la revisione automatica), poi **per ultima**
+   `MOTORE_CATENA` = `locale` nei due repository.
 
 ## Controllare la macchina senza sudo (gruppo `osservatori`)
 
