@@ -467,6 +467,32 @@ class CatenaTest(Base):
         self.assertIn("fermato dopo 3 riprese", out)
         self.assertIn("ferma", self.gh.etichette_di(REPO, 10))
 
+    def test_caduta_dopo_agente_lavoro_gia_pubblicato(self) -> None:
+        # G2 (F2): the run died after the agent had opened the PR. The next
+        # attempt finds the work on GitHub and publishes nothing new: that is
+        # not an incomplete job, the PR is new since the first crashed run.
+        def apre_la_pr(let, lav):
+            self.gh.nuova_pr(REPO, 20, 10, "a" * 40)
+            let.esito = {"stato": "finito", "sha": "a" * 40}
+
+        def trova_tutto_fatto(let, lav):
+            let.esito = {"stato": "finito", "sha": "a" * 40}
+        self.agente.azioni = [apre_la_pr, trova_tutto_fatto]
+        ev = lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex")
+        import os
+        os.environ["CATENA_GUASTO"] = "dopo-agente"
+        try:
+            guasti._FIRED.clear()
+            with self.assertRaises(guasti.Guasto):
+                lavoro.esegui(self.amb, ev)
+        finally:
+            del os.environ["CATENA_GUASTO"]
+        out = lavoro.esegui(self.amb, ev)
+        self.assertIn("attesa CI", out)
+        self.assertEqual(len([n for (r, n) in self.gh.issues if r == REPO and n == 20]), 1)
+        self.assertEqual([m.tentativo for m in self.marcatori(20) if m.stato == "attesa-ci"], [2])
+        self.assertEqual(self.eventi(), [])
+
     def test_ruolo_sbagliato_rifiutato(self) -> None:
         with self.assertRaises(lavoro.Rifiuto):
             lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "claude"))
@@ -525,6 +551,37 @@ class CiTest(Base):
         out = ci.gestisci(self.amb, {"repo": REPO, "sha": "d" * 40, "pr": 20})
         self.assertIn("correzione 1", out[0])
         self.assertEqual(self.gh.rilanci, [77])
+
+    def test_caduta_prima_del_marcatore_ripetuta_dopo_la_revisione(self) -> None:
+        # G3 (F2): «CI finita» dies after sending the review, before closing
+        # the wait. With one runner, the repeated job runs after the review
+        # has written its round: it must not send a second review (giro 2).
+        self.gh.controlli(REPO, "d" * 40, ("test", "completed", "success"),
+                          ("Separazione dei riferimenti", "completed", "success"))
+        import os
+        os.environ["CATENA_GUASTO"] = "prima-transizione"
+        try:
+            guasti._FIRED.clear()
+            with self.assertRaises(guasti.Guasto):
+                ci.gestisci(self.amb, {"repo": REPO, "sha": "d" * 40, "pr": 20})
+        finally:
+            del os.environ["CATENA_GUASTO"]
+        [ev] = self.eventi()
+        self.assertEqual((ev["ruolo"], ev["giro"]), ("revisione", 1))
+        # The review runs as the machine would: marker, round, outcome.
+        rev = protocollo.Marcatore(id=protocollo.id_lavoro(10, "revisione", 1), catena=f"{REPO}#10",
+                                   pr=20, ruolo="revisione", giro=1, agente="claude", esecutore="codex",
+                                   sha="d" * 40, stato="avviato")
+        self.gh.commento_di(REPO, 20, rev.testo())
+        self.gh.commento_di(REPO, 20, "Revisione di Claude\n\nGiro di revisione: 1\n\n[facoltativa] y")
+        self.gh.commento_di(REPO, 20, rev.con(stato="concluso").testo())
+        out = ci.gestisci(self.amb, {"repo": REPO, "sha": "d" * 40, "pr": 20})
+        self.assertIn("già partito", out[0])
+        self.assertEqual(self.eventi(), [])
+        # The wait is closed: a later «CI finita» finds nothing to do.
+        out = ci.gestisci(self.amb, {"repo": REPO, "sha": "d" * 40, "pr": 20})
+        self.assertIn("nessun lavoro in attesa", out[0])
+        self.assertEqual(self.eventi(), [])
 
     def test_commit_superato_ignorato(self) -> None:
         self.gh.push(REPO, 20, "f" * 40)
