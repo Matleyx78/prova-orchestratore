@@ -137,10 +137,10 @@ riaccende.
 
 | Corsa | Strada | Corrette | Passaggio | Tempo | Token | Note |
 |---|---|---|---|---|---|---|
-| m1 | macchina | | | | | |
-| m2 | macchina | | | | | |
-| m3 | macchina | | | | | |
-| c1 | chat | | | | | |
+| m1 | macchina | 6/6 | dalla macchina: CI verde, revisione giro 2 a Claude (0 [bloccante], 1 [facoltativa], `pronta`) | circa 6 min (22/12, 16:32–16:38): Codex 1 min 46 s, Claude circa 1 min e mezzo | Codex: 246.834 in ingresso (214.502 in cache), 3.319 in uscita; Claude: 4.176 in uscita, 239.443 letti dalla cache | PR #115, un giro di correzioni, solo i due file permessi; chiusa senza unirla |
+| m2 | macchina | | | | | non fatta: m1 ha dato 6/6 |
+| m3 | macchina | | | | | non fatta: m1 ha dato 6/6 |
+| c1 | chat | 6/6 | **no**: `passa.sh` ha scritto la menzione invece di mandare il lavoro alla macchina (il token della chat non legge la variabile `MOTORE_CATENA`, quindi lo script usa la strada `github`); con `MOTORE_CATENA=locale` la menzione non avvia niente («skipped»): nessuna revisione giro 2 | circa 5 min (22/12, 16:46–16:51), senza la falsa partenza delle 16:41 (repository non abilitato nel collegamento di Codex a GitHub: 403 sulla presa in carico, niente scritto) | non visibili dalla chat | PR #116, codice corretto identico a quello di m1, presa in carico e riepilogo fatti; chiusa senza unirla |
 
 ## Costo della ripresa contro l'avvio nuovo
 
