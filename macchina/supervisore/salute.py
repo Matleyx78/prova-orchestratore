@@ -17,7 +17,7 @@ import re
 import subprocess
 from typing import Callable, Optional
 
-from . import ci, panoramica
+from . import ci, guasti, panoramica
 from .lavoro import Ambiente, evento
 
 
@@ -86,13 +86,24 @@ def controlla(amb: Ambiente, cred: Optional[Callable[[str], tuple[int, str]]] = 
             res = ci.gestisci(amb, {"repo": v.repo, "sha": last.sha, "pr": last.pr, "evento": "salute"})
             report["azioni"].append(f"{last.catena}: CI controllata ({'; '.join(res)})")
 
-    # Waiting jobs.
+    # Waiting jobs. Below the minimum free space every job would only go back
+    # in the queue (lavoro.py checks the disk before the agent), with one more
+    # job and one more notification every 30 minutes (G11, F2): they wait here.
+    catene_dir = pathlib.Path(amb.cfg["percorsi"]["catene"])
+    spazio = amb.spazio_libero_gb(catene_dir)
+    disco_ok = (spazio >= float(amb.cfg["limiti"]["spazio_minimo_gb"])
+                and not guasti.acceso("disco-pieno"))
+
     def ready(ev: dict) -> bool:
         a = ev.get("agente", "")
-        return not amb.stato.sospeso_fino(a, ora) and not amb.stato.credenziale_bloccata(a)
+        return (disco_ok and not amb.stato.sospeso_fino(a, ora)
+                and not amb.stato.credenziale_bloccata(a))
     for ev in amb.stato.prendi_in_attesa(ready):
         amb.manda(ev)
         report["azioni"].append(f"rimandato dalla coda: {ev['repo']}#{ev['issue']} {ev['ruolo']}")
+    if not disco_ok and amb.stato.in_attesa():
+        report["azioni"].append(f"coda ferma: {spazio:.1f} GB liberi in {catene_dir}, "
+                                f"sotto il minimo di {amb.cfg['limiti']['spazio_minimo_gb']} GB")
 
     if cred is not None:
         report["credenziali"] = credenziali(cred)
@@ -108,8 +119,7 @@ def controlla(amb: Ambiente, cred: Optional[Callable[[str], tuple[int, str]]] = 
                              f"rifai `sudo /srv/macchina/bin/accessi {agent}`")
             elif not info["ok"]:
                 amb.notifica("Accesso da rifare", f"{agent}: {info['testo'][-120:]}")
-    catene_dir = pathlib.Path(amb.cfg["percorsi"]["catene"])
-    report["spazio_gb"] = round(amb.spazio_libero_gb(catene_dir), 1)
+    report["spazio_gb"] = round(spazio, 1)
     report["quota"] = amb.stato.quota()
     report["in_attesa"] = amb.stato.in_attesa()
     report["richieste_api"] = amb.gh.richieste

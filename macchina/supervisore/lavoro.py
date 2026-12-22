@@ -19,11 +19,12 @@ import pathlib
 import re
 import shutil
 import sys
+import time
 import uuid
 from typing import Callable, Optional
 
 from . import agenti, catena as catena_mod, configurazione, guasti, protocollo, stato as stato_mod, testi
-from .github import ErroreGitHub, GitHub
+from .github import ErroreGitHub, GitHub, con_ripetizioni
 
 RUOLI_ESECUTORE = {"esecuzione", "correzioni", "correzioni-ci", "ripresa"}
 RUOLI_REVISORE = {"revisione", "analisi"}
@@ -44,6 +45,7 @@ class Ambiente:
     token_agenti: Callable[[str], str]
     notifica: Callable[[str, str], None]
     ora: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.timezone.utc)
+    dormi: Callable[[float], None] = time.sleep
     spazio_libero_gb: Callable[[pathlib.Path], float] = (
         lambda p: shutil.disk_usage(p if p.exists() else pathlib.Path("/")).free / 2**30)
     registri: Optional[pathlib.Path] = None
@@ -268,6 +270,15 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
     riga = lettura.riga_modello()
     t = marker.tentativo
 
+    # First read after the session, before any write: if GitHub went away
+    # during the session, wait for it instead of crashing at once (G6, F2:
+    # the marker stayed "avviato" and «Salute» sent the job again only after
+    # the role limit + 30 minutes). Reads only; the chain lock stays held, and
+    # the longest role (120) + 15 stays under the 180 of lavoro.yml.
+    ch = con_ripetizioni(
+        lambda: catena_mod.leggi(amb.gh, repo, issue, amb.autore, ev.get("pr") or ch0.numero_pr),
+        float(amb.cfg["limiti"].get("attesa_github_minuti", 15)), amb.ora, amb.dormi)
+
     # Quota and credentials suspend the agent; they are not a failed job (4.10).
     if lettura.quota:
         fino = stato_mod.ora_di_ripristino(lettura.riavvio_quota, amb.ora())
@@ -299,8 +310,7 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
                "modello o impegno non verificabili dal registro della sessione", [riga])
         return f"{marker.id}: modello non verificato"
 
-    # Compare the outcome with GitHub: the outcome is a hint, not a proof (4.6).
-    ch = catena_mod.leggi(amb.gh, repo, issue, amb.autore, ev.get("pr") or ch0.numero_pr)
+    # Compare the outcome with GitHub (read above): the outcome is a hint, not a proof (4.6).
     esito = lettura.esito or {}
     stato_agente = esito.get("stato", "errore" if lettura.uscita else "incompleto")
     inizio_iso = inizio.strftime("%Y-%m-%dT%H:%M:%SZ")

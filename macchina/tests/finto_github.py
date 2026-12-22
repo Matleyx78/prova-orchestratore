@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import re
+import urllib.error
 from typing import Any
 
 from supervisore.github import ErroreGitHub
@@ -19,6 +20,8 @@ class FintoGitHub:
         self.rilanci: list[int] = []
         self.richieste = 0
         self.non_modificate = 0
+        # Requests still to fail as if the network were down (G6).
+        self.giu = 0
         self._ids = itertools.count(1)
         self._clock = itertools.count(1)
 
@@ -59,10 +62,16 @@ class FintoGitHub:
     def etichette_di(self, repo: str, n: int) -> set:
         return {l["name"] for l in self.issues[(repo, n)]["labels"]}
 
+    def _rete(self) -> None:
+        if self.giu:
+            self.giu -= 1
+            raise urllib.error.URLError("timed out")
+
     # The interface used by the supervisor.
 
     def call(self, method: str, path: str, body: Any = None) -> Any:
         self.richieste += 1
+        self._rete()
         m = re.match(r"/repos/([^/]+/[^/]+)/(issues|pulls)/(\d+)$", path)
         if m and method == "GET":
             item = self.issues.get((m.group(1), int(m.group(3))))
@@ -120,6 +129,7 @@ class FintoGitHub:
 
     def pages(self, path: str):
         self.richieste += 1
+        self._rete()
         path = path.split("?")[0] if "/comments" in path or "/check-runs" in path else path
         m = re.match(r"/repos/([^/]+/[^/]+)/issues/(\d+)/comments$", path)
         if m:

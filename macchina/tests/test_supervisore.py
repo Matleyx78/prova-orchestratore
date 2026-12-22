@@ -8,10 +8,13 @@ from __future__ import annotations
 import datetime as dt
 import json
 import pathlib
+import re
 import tempfile
 import unittest
+import urllib.error
 
 from supervisore import agenti, catena, ci, configurazione, guasti, lavoro, protocollo, salute, stato, verde
+from supervisore.github import ErroreGitHub, con_ripetizioni
 from tests.finto_github import FintoGitHub
 
 REPO = "Matleyx78/prova-orchestratore"
@@ -238,6 +241,55 @@ class RipristinoTest(unittest.TestCase):
         self.assertEqual(stato.ora_di_ripristino("boh", T0), T0 + dt.timedelta(hours=1))
 
 
+class RipetizioniTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.t = T0
+        self.pause = []
+
+    def ora(self) -> dt.datetime:
+        return self.t
+
+    def dormi(self, s: float) -> None:
+        self.pause.append(s)
+        self.t += dt.timedelta(seconds=s)
+
+    def fallisce(self, *errori):
+        errori = list(errori)
+
+        def fn():
+            if errori:
+                raise errori.pop(0)
+            return "ok"
+        return fn
+
+    def test_rete_e_5xx_ripetuti(self) -> None:
+        fn = self.fallisce(urllib.error.URLError("timed out"), TimeoutError(),
+                           ErroreGitHub(502, "bad gateway", "/x"), ErroreGitHub(429, "slow down", "/x"))
+        self.assertEqual(con_ripetizioni(fn, 15, self.ora, self.dormi), "ok")
+        self.assertEqual(self.pause, [60.0] * 4)
+
+    def test_4xx_non_ripetuto(self) -> None:
+        with self.assertRaises(ErroreGitHub):
+            con_ripetizioni(self.fallisce(ErroreGitHub(404, "not found", "/x")), 15, self.ora, self.dormi)
+        self.assertEqual(self.pause, [])
+
+    def test_si_arrende_dopo_i_minuti(self) -> None:
+        fn = self.fallisce(*[urllib.error.URLError("timed out")] * 100)
+        with self.assertRaises(urllib.error.URLError):
+            con_ripetizioni(fn, 15, self.ora, self.dormi)
+        self.assertEqual(sum(self.pause), 15 * 60)
+
+
+class LimitiTest(unittest.TestCase):
+    def test_ruolo_piu_lungo_e_attesa_di_github_sotto_il_job(self) -> None:
+        # The job of lavoro.yml must outlive the agent and the wait for GitHub
+        # after it, or a slow GitHub turns into a job killed by the runner.
+        limiti = cfg()["limiti"]
+        yml = (ROOT / "workflows" / "lavoro.yml").read_text(encoding="utf-8")
+        job = int(re.search(r"timeout-minutes:\s*(\d+)", yml).group(1))
+        self.assertLess(max(limiti["minuti"].values()) + limiti["attesa_github_minuti"], job)
+
+
 class CodaTest(unittest.TestCase):
     def test_la_coda_aspetta_il_blocco(self) -> None:
         # A job and the salute timer write the queue at the same time: the
@@ -449,6 +501,67 @@ class CatenaTest(Base):
         avviati = [m.tentativo for m in self.marcatori(10) if m.stato == "avviato"]
         self.assertEqual(avviati, [1, 2])
         self.assertEqual(self.marcatori(10)[-1].tentativo, 3)
+
+    def test_salute_lascia_in_coda_con_il_disco_pieno(self) -> None:
+        # G11, F2 21/12/2026: with the disk still full a job sent again from
+        # the queue only goes back in it (one job and one notification more).
+        spazio = [5.0]
+        self.amb.spazio_libero_gb = lambda p: spazio[0]
+        ev = lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex")
+        self.assertIn("spazio insufficiente", lavoro.esegui(self.amb, ev))
+        rep = salute.controlla(self.amb, cred=None)
+        self.assertEqual(self.eventi(), [])
+        self.assertEqual([e["evento"] for e in self.amb.stato.in_attesa()], [ev])
+        self.assertTrue(any("coda ferma" in a for a in rep["azioni"]))
+        self.assertEqual(rep["spazio_gb"], 5.0)
+        # Space back: the next round sends it.
+        spazio[0] = 50.0
+        rep = salute.controlla(self.amb, cred=None)
+        self.assertEqual(self.eventi(), [ev])
+        self.assertEqual(self.amb.stato.in_attesa(), [])
+        self.assertFalse(any("coda ferma" in a for a in rep["azioni"]))
+
+    def _orologio(self) -> list:
+        t, pause = [T0], []
+
+        def dormi(s: float) -> None:
+            pause.append(s)
+            t[0] += dt.timedelta(seconds=s)
+        self.amb.ora = lambda: t[0]
+        self.amb.dormi = dormi
+        return pause
+
+    def test_github_giu_alla_fine_della_sessione(self) -> None:
+        # G6, F2 21/12/2026: GitHub unreachable when the session ends. The
+        # supervisor waits for it instead of crashing at the first read.
+        pause = self._orologio()
+
+        def esegue_poi_rete_giu(let, lav):
+            self.gh.nuova_pr(REPO, 20, 10, "a" * 40)
+            let.esito = {"stato": "finito", "pr": 20, "sha": "a" * 40}
+            self.gh.giu = 5
+        self.agente.azioni = [esegue_poi_rete_giu]
+        self.gh.controlli(REPO, "a" * 40, ("test", "in_progress", None))
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
+        self.assertIn("attesa CI", out)
+        self.assertEqual(pause, [60.0] * 5)
+        self.assertEqual(self.marcatori(20)[-1].stato, "attesa-ci")
+
+    def test_github_giu_troppo_a_lungo(self) -> None:
+        # Past the wait the job fails as before: the marker stays "avviato",
+        # nothing else is written, and «Salute» sends the job again later.
+        pause = self._orologio()
+
+        def esegue_poi_rete_giu(let, lav):
+            let.esito = {"stato": "incompleto", "motivo": "api.github.com non risponde"}
+            self.gh.giu = 10**6
+        self.agente.azioni = [esegue_poi_rete_giu]
+        with self.assertRaises(urllib.error.URLError):
+            lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
+        self.assertEqual(sum(pause), 15 * 60)
+        self.gh.giu = 0
+        self.assertEqual([m.stato for m in self.marcatori(10)], ["avviato"])
+        self.assertEqual(self.eventi(), [])
 
     def test_riprese_dopo_crash(self) -> None:
         ev = lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex")
