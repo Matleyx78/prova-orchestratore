@@ -4,8 +4,11 @@
 # Each file starts with "etichetta: <label>[, <label>…]" and "titolo: <title>",
 # then a blank line and the issue body. In the body, {{TAG}} becomes the
 # number of the issue whose title starts with "[TAG]", created earlier in the
-# same folder (files are read in name order). Issues whose title already
-# exists are skipped (their number is still used for {{TAG}}).
+# same folder (files are read in name order). An issue is skipped only if one
+# with the identical title exists (its number is still used for {{TAG}}). If
+# the tag exists with a different title, nothing is created: two issues with
+# the same tag would hide one another ([P30] and [P31] behind the T9 probes,
+# renamed by hand in #69 and #70). Pull requests are not looked at.
 # Usage: scripts/apri-prove.sh [folder]
 set -euo pipefail
 
@@ -31,22 +34,50 @@ make_label "decisione" "d93f0b" "Serve una decisione del responsabile"
 make_label "ferma" "b60205" "Catena ferma"
 make_label "macchina" "1d76db" "Prova della macchina della catena (tecnigrafo#1174)"
 
-declare -A numbers=()
+declare -A numbers=() tag_title=() by_title=() twice=()
 while IFS=$'\t' read -r number title; do
+  by_title["$title"]="$number"
   tag="$(sed -nE 's/^\[([^]]+)\].*/\1/p' <<<"$title")"
-  [ -n "$tag" ] && numbers["$tag"]="$number"
-done < <(gh api --paginate "repos/$repo/issues?state=all&per_page=100" --jq '.[] | [.number, .title] | @tsv')
+  [ -n "$tag" ] || continue
+  if [ -n "${tag_title[$tag]:-}" ] && [ "${tag_title[$tag]}" != "$title" ]; then
+    twice["$tag"]=1
+  fi
+  numbers["$tag"]="$number"
+  tag_title["$tag"]="$title"
+done < <(gh api --paginate "repos/$repo/issues?state=all&per_page=100" \
+  --jq '.[] | select(has("pull_request") | not) | [.number, .title] | @tsv')
+
+# Check every file before creating anything.
+errors=0
+for file in "$dir"/*.md; do
+  title="$(sed -n 's/^titolo: //p' "$file" | head -n 1)"
+  tag="$(sed -nE 's/^\[([^]]+)\].*/\1/p' <<<"$title")"
+  if [ -n "$tag" ] && [ -z "${by_title[$title]:-}" ] && [ -n "${numbers[$tag]:-}" ]; then
+    echo "$file: il tag [$tag] c'è già nella #${numbers[$tag]} con un altro titolo:" \
+      "«${tag_title[$tag]}» invece di «$title»" >&2
+    errors=1
+  fi
+done
+[ "$errors" = 0 ] || { echo "nessuna issue creata: rinomina le issue o i file, poi rilancia" >&2; exit 1; }
 
 for file in "$dir"/*.md; do
   labels="$(sed -n 's/^etichetta: //p' "$file" | head -n 1)"
   title="$(sed -n 's/^titolo: //p' "$file" | head -n 1)"
   body="$(sed '1,3d' "$file")"
   tag="$(sed -nE 's/^\[([^]]+)\].*/\1/p' <<<"$title")"
-  if [ -n "$tag" ] && [ -n "${numbers[$tag]:-}" ]; then
-    echo "issue exists: #${numbers[$tag]} $title"
+  if [ -n "${by_title[$title]:-}" ]; then
+    echo "issue exists: #${by_title[$title]} $title"
+    if [ -n "$tag" ]; then
+      numbers["$tag"]="${by_title[$title]}"
+      unset 'twice[$tag]'
+    fi
     continue
   fi
   for t in "${!numbers[@]}"; do
+    if [ -n "${twice[$t]:-}" ] && grep -qF "{{$t}}" <<<"$body"; then
+      echo "riferimento ambiguo in $file: {{$t}} (più issue con il tag [$t] e titoli diversi)" >&2
+      exit 1
+    fi
     body="${body//\{\{$t\}\}/${numbers[$t]}}"
   done
   if grep -q '{{[^}]*}}' <<<"$body"; then
@@ -62,5 +93,8 @@ for file in "$dir"/*.md; do
   created="$(gh api "repos/$repo/issues" -f title="$title" -f body="$body" "${args[@]}" \
     --jq '(.number|tostring) + "\t" + .title')"
   echo "issue #${created%%$'\t'*}: $title"
-  [ -n "$tag" ] && numbers["$tag"]="${created%%$'\t'*}"
+  if [ -n "$tag" ]; then
+    numbers["$tag"]="${created%%$'\t'*}"
+    unset 'twice[$tag]'
+  fi
 done

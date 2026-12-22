@@ -7,8 +7,10 @@ requests per chain (tecnigrafo#1174, 4.10). GET requests are conditional: a
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -113,16 +115,26 @@ class GitHub:
         self.call("POST", f"/repos/{repo}/dispatches", {"event_type": tipo, "client_payload": dati})
 
 
-def con_ripetizioni(fn: Callable[[], Any], tentativi: int = 3, attesa: float = 5.0) -> Any:
-    """Retry a read on 5xx or network errors. Never used for writes: a write
-    that timed out may have happened, so the caller reconciles instead."""
-    for i in range(tentativi):
+def con_ripetizioni(fn: Callable[[], Any], minuti: float,
+                    ora: Callable[[], dt.datetime], dormi: Callable[[float], None] = time.sleep,
+                    attesa: float = 60.0) -> Any:
+    """Retry a read on 5xx, 429 or network errors for up to ``minuti`` minutes.
+
+    Never used for writes: a write that timed out may have happened, so the
+    caller reconciles instead. The last error is raised when time is up.
+    """
+    fine = ora() + dt.timedelta(minutes=minuti)
+    while True:
         try:
             return fn()
         except ErroreGitHub as exc:
-            if exc.status < 500 or i == tentativi - 1:
+            if exc.status < 500 and exc.status != 429:
                 raise
-        except (urllib.error.URLError, TimeoutError):
-            if i == tentativi - 1:
-                raise
-        time.sleep(attesa * (i + 1))
+            errore: Exception = exc
+        except OSError as exc:  # URLError, timeouts, connection reset
+            errore = exc
+        resta = (fine - ora()).total_seconds()
+        if resta <= 0:
+            raise errore
+        print(f"GitHub non risponde ({errore}): riprovo fra {min(attesa, resta):.0f} s", file=sys.stderr)
+        dormi(min(attesa, resta))

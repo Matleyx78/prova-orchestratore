@@ -32,6 +32,9 @@ minuti = { esecuzione = 120, correzioni = 90, "correzioni-ci" = 90, revisione = 
 spazio_minimo_gb = 10
 # Crash restarts of the same job before it stops for the owner.
 riprese_massime = 3
+# After the agent session, minutes to wait for GitHub before giving up (reads
+# only). The longest role plus this must stay under the 180 of lavoro.yml.
+attesa_github_minuti = 15
 # Red CI fixes before the analysis by the reviewer.
 correzioni_ci_massime = 3
 
