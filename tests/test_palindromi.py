@@ -22,6 +22,12 @@ class IsPalindromeTest(unittest.TestCase):
         for accented, plain in zip("àèéìòù", "aeeiou"):
             self.assertTrue(is_palindrome(accented + "x" + plain))
 
+    def test_casefold_expansion_is_compared_letter_by_letter(self):
+        # "ß" casefolds to "ss": "ßs" and its uppercase "SSS" both become "sss".
+        self.assertTrue(is_palindrome("ßs"))
+        self.assertTrue(is_palindrome("SSS"))
+        self.assertFalse(is_palindrome("ßa"))
+
     def test_single_character(self):
         self.assertTrue(is_palindrome("a"))
 

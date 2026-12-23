@@ -11,9 +11,12 @@ def is_palindrome(s: str) -> bool:
     are compared; the empty string is a palindrome.
     """
     decomposed = unicodedata.normalize("NFD", s)
-    kept = [
+    # Join before comparing: casefold() can expand one character into several
+    # letters (for example "ß" into "ss"), so the comparison must be made on
+    # the resulting string, not on the list of original characters.
+    kept = "".join(
         character.casefold()
         for character in decomposed
         if not unicodedata.combining(character) and character.isalnum()
-    ]
+    )
     return kept == kept[::-1]
