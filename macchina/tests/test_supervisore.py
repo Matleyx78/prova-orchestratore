@@ -373,6 +373,80 @@ class CatenaTest(Base):
         ids = [m.id for m in self.marcatori(20) if m.stato == "concluso"]
         self.assertIn("10-revisione-g2", ids)
 
+    def _verde(self, sha: str) -> None:
+        self.gh.controlli(REPO, sha, ("test", "completed", "success"),
+                          ("Separazione dei riferimenti", "completed", "success"))
+
+    def test_correzioni_senza_commit_tornano_in_revisione(self) -> None:
+        # F3, night 1 (#87): the only blocker was the title of the pull
+        # request, fixed without a commit. Before, the machine called it
+        # «incompleto», escalated and ended in a decision.
+        gh = self.gh
+        gh.nuova_pr(REPO, 20, 10, "a" * 40)
+        self._verde("a" * 40)
+        gh.commento_di(REPO, 20, "Revisione di Claude\n\nGiro di revisione: 1\n\n[bloccante] titolo in inglese")
+
+        def titolo(let, lav):
+            gh.commento_di(REPO, 20, "Correzioni del giro 1: titolo tradotto, nessun commit.")
+            let.esito = {"stato": "finito", "pr": 20, "sha": "a" * 40}
+        self.agente.azioni = [titolo]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, 20, "correzioni", 1, "codex", "a" * 40))
+        self.assertIn("attesa CI", out)
+        [ev] = self.eventi()
+        self.assertEqual((ev["ruolo"], ev["giro"], ev["agente"], ev["sha"]),
+                         ("revisione", 2, "claude", "a" * 40))
+        self.assertTrue(any("senza commit nuovo" in c["body"] for c in gh.comments[(REPO, 20)]))
+
+    def test_senza_commit_e_non_finito_resta_incompleto(self) -> None:
+        gh = self.gh
+        gh.nuova_pr(REPO, 20, 10, "a" * 40)
+        self._verde("a" * 40)
+        gh.commento_di(REPO, 20, "Revisione di Claude\n\nGiro di revisione: 1\n\n[bloccante] x")
+
+        def niente(let, lav):
+            let.esito = {"stato": "incompleto", "motivo": "test rossi"}
+        self.agente.azioni = [niente]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, 20, "correzioni", 1, "codex", "a" * 40))
+        self.assertIn("escalation a xhigh", out)
+        [ev] = self.eventi()
+        self.assertEqual((ev["ruolo"], ev["opzioni"]["impegno"]), ("correzioni", "xhigh"))
+
+    def test_ripresa_del_revisore_con_bloccante(self) -> None:
+        # The resume comes with round 0 (decisione.yml) and round 1 already
+        # had its corrections: the new ones are about round 1, under an id
+        # of their own, so they are not taken for «già fatto».
+        gh = self.gh
+        gh.nuova_pr(REPO, 20, 10, "a" * 40)
+        gh.commento_di(REPO, 20, "Revisione di Claude\n\nGiro di revisione: 1\n\n[bloccante] x")
+        fatte = protocollo.Marcatore(id=protocollo.id_lavoro(10, "correzioni", 1), catena=f"{REPO}#10",
+                                     pr=20, ruolo="correzioni", giro=1, agente="codex",
+                                     esecutore="codex", sha="a" * 40, stato="concluso")
+        gh.commento_di(REPO, 20, fatte.testo())
+        gh.aggiungi_etichetta(REPO, 10, "decisione")
+        gh.aggiungi_etichetta(REPO, 20, "decisione")
+
+        def riprende(let, lav):
+            gh.togli_etichetta(REPO, 10, "decisione")
+            gh.togli_etichetta(REPO, 20, "decisione")
+            gh.commento_di(REPO, 20, "Ripresa dopo la decisione (giro 1)\n\n[bloccante] applica la regola decisa")
+            let.esito = {"stato": "finito"}
+
+        def corregge(let, lav):
+            gh.push(REPO, 20, "b" * 40)
+            let.esito = {"stato": "finito", "pr": 20, "sha": "b" * 40}
+        self.agente.azioni = [riprende, corregge]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "ripresa", 0, "claude", id="10-ripresa-555"))
+        self.assertIn("correzioni dopo la ripresa", out)
+        [ev] = self.eventi()
+        self.assertEqual((ev["ruolo"], ev["giro"], ev["agente"]), ("correzioni", 1, "codex"))
+        self.assertEqual(ev["opzioni"]["id"], "10-ripresa-555-correzioni")
+        self._verde("b" * 40)
+        out = lavoro.esegui(self.amb, ev)
+        self.assertIn("attesa CI", out)
+        self.assertIn("giro di revisione 1", self.agente.lavori[-1].prompt)
+        [ev] = self.eventi()
+        self.assertEqual((ev["ruolo"], ev["giro"], ev["sha"]), ("revisione", 2, "b" * 40))
+
     def test_revisione_pulita_che_nomina_le_classi(self) -> None:
         gh = self.gh
         gh.nuova_pr(REPO, 20, 10, "a" * 40)

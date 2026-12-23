@@ -219,7 +219,8 @@ ed etichette.
 Prendi in carico la pull request e lascia **un solo commento** che comincia con
 «Revisione di <nome dell'agente>», con la riga «Giro di revisione: N». N è il
 numero dei commenti della pull request che contengono «Giro di revisione:», più
-uno. Dal giro 2 rivedi **solo i commit di correzione** e le segnalazioni del
+uno. Dal giro 2 rivedi **solo i commit di correzione** (se non ce ne sono, le
+correzioni che l'esecutore descrive nel suo commento) e le segnalazioni del
 giro prima.
 
 Ogni segnalazione comincia con la sua classe:
@@ -251,6 +252,9 @@ fare commit.
 Prendi in carico, lavora sul ramo della pull request
 (`gh pr checkout <numero>`), correggi solo le **[bloccante]** del giro indicato
 e, se c'è, del commento «Ripresa dopo la decisione» di quel giro (le
-[facoltativa] e le [decisione] non si toccano). Aspetta la CI come sopra,
+[facoltativa] e le [decisione] non si toccano). Una [bloccante] fuori dal
+codice (titolo o descrizione della pull request, etichette) si corregge
+**senza commit**, nemmeno vuoto: scrivi nel commento che cosa hai cambiato.
+Aspetta la CI come sopra,
 rispondi con un commento che dice cosa hai corretto, togli l'etichetta e, come
 ultima cosa, `scripts/passa.sh <revisore> <numero> revisione <N+1>`.

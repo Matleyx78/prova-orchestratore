@@ -335,8 +335,13 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
                                "nessun commento «Ripresa dopo la decisione»")
         counts = catena_mod.conta_classi(comment["body"])
         if counts["bloccante"] and ch.pr:
-            amb.manda(evento(repo, issue, ch.numero_pr, "correzioni", giro, ch.esecutore,
-                             ch.pr["head"]["sha"], f"ripresa dopo la decisione, giro {giro}"))
+            # A resume comes with round 0 (decisione.yml): the corrections are
+            # about the round that stopped, under an id of their own, because
+            # that round may already have a finished correzioni job.
+            fermo = giro or ch.giri_fatti()
+            amb.manda(evento(repo, issue, ch.numero_pr, "correzioni", fermo, ch.esecutore,
+                             ch.pr["head"]["sha"], f"ripresa dopo la decisione, giro {fermo}",
+                             id=f"{marker.id}-correzioni"))
             guasti.punto("prima-transizione")
             scrivi(amb, ch.numero_pr, repo, marker.con(stato="concluso", pr=ch.numero_pr),
                    f"ripresa del revisore: correzioni a {ch.esecutore}", righe, prec)
@@ -351,12 +356,18 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
         if not ch.pr:
             return _incompleto(amb, ev, ch, marker, prec, scelta, righe, "nessuna pull request aperta")
         head = ch.pr["head"]["sha"]
+        titolo = f"{ruolo} pubblicato, attendo la CI di {head[:7]}"
         if head == sha_base:
-            return _incompleto(amb, ev, ch, marker, prec, scelta, righe, "nessun commit nuovo pubblicato")
-        if esito.get("sha") and esito["sha"] != head:
+            if ruolo != "correzioni" or stato_agente != "finito":
+                return _incompleto(amb, ev, ch, marker, prec, scelta, righe, "nessun commit nuovo pubblicato")
+            # A blocker fixed outside the code (title or description of the
+            # pull request, labels) needs no commit: the same commit goes back
+            # to review, through its CI as usual (F3, night 1: #87).
+            titolo = f"{ruolo} senza commit nuovo: di nuovo in revisione {head[:7]}, dopo la sua CI"
+        elif esito.get("sha") and esito["sha"] != head:
             righe.append(f"lo SHA dichiarato ({esito['sha'][:7]}) non è l'ultimo della PR ({head[:7]}): vale quello della PR")
         nuovo = marker.con(stato="attesa-ci", pr=ch.numero_pr, sha=head)
-        scrivi(amb, ch.numero_pr, repo, nuovo, f"{ruolo} pubblicato, attendo la CI di {head[:7]}", righe, prec)
+        scrivi(amb, ch.numero_pr, repo, nuovo, titolo, righe, prec)
         # The CI may have finished before the marker existed: look now (4.7).
         from . import ci
         ci.gestisci(amb, {"repo": repo, "sha": head, "pr": ch.numero_pr, "evento": "dopo-il-lavoro"},
