@@ -537,6 +537,31 @@ class CatenaTest(Base):
         [ev] = self.eventi()
         self.assertEqual(ev["opzioni"]["tentativo"], 2)
 
+    def test_quota_dopo_la_pubblicazione_e_ripresa(self) -> None:
+        # G15 with quota-finta (and a real quota that ends right after the
+        # push): the agent had published everything before the stop. The
+        # resumed attempt finds nothing to add: that is not «incompleto».
+        gh = self.gh
+
+        def pubblica_poi_quota(let, lav):
+            gh.nuova_pr(REPO, 20, 10, "a" * 40)
+            let.esito = {"stato": "finito", "pr": 20, "sha": "a" * 40}
+            let.quota = True
+            let.riavvio_quota = "5:00 PM"
+
+        def niente_da_aggiungere(let, lav):
+            let.esito = {"stato": "finito", "pr": 20, "sha": "a" * 40}
+        self.agente.azioni = [pubblica_poi_quota, niente_da_aggiungere]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
+        self.assertIn("quota", out)
+        self.amb.ora = lambda: T0 + dt.timedelta(hours=18)
+        salute.controlla(self.amb, cred=None)
+        [ev] = self.eventi()
+        self.gh.controlli(REPO, "a" * 40, ("test", "in_progress", None))
+        out = lavoro.esegui(self.amb, ev)
+        self.assertIn("attesa CI", out)
+        self.assertEqual(self.agente.lavori[-1].scelta.impegno, "high")
+
     def test_credenziale_sblocca_solo_con_accesso_rifatto(self) -> None:
         # F2, 20/12/2026: a token revoked on the server still gives "ok" from
         # the CLI status; only a login saved after the block unblocks.

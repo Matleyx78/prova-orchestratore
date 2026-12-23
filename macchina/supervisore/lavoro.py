@@ -177,6 +177,11 @@ def esegui(amb: Ambiente, ev: dict) -> str:
         sha_base = sha_inizio
         if crashes and not opz.get("riavvio"):
             sha_base = [m for m in ch.marcatori if m.id == job_id][-crashes].sha
+        elif prec is not None and prec.stato == "in-coda" and not opz.get("riavvio"):
+            # Quota, credential, disk: the suspended attempt may have published
+            # before it stopped; a quota that ends right after the push leaves
+            # nothing to add (G15, F3).
+            sha_base = prec.sha
         posto = pr["number"] if pr else issue
         marker = protocollo.Marcatore(
             id=job_id, catena=f"{repo}#{issue}", pr=pr["number"] if pr else None, ruolo=ruolo,
