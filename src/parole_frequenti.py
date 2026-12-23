@@ -1,9 +1,20 @@
 """Most frequent words in a text."""
 
-import re
 from collections import Counter
+from itertools import groupby
 
-_WORD = re.compile(r"[^\W\d_]+")
+
+def _words(testo: str) -> list[str]:
+    """Split ``testo`` into runs of letters (``str.isalpha``), in lowercase.
+
+    Any other character, including Unicode numerics such as ``"²"``,
+    separates words.
+    """
+    return [
+        "".join(run).lower()
+        for is_letter, run in groupby(testo, key=str.isalpha)
+        if is_letter
+    ]
 
 
 def parole_frequenti(testo: str, n: int) -> list[tuple[str, int]]:
@@ -15,6 +26,6 @@ def parole_frequenti(testo: str, n: int) -> list[tuple[str, int]]:
     """
     if n < 0:
         raise ValueError("n must not be negative")
-    counts = Counter(word.lower() for word in _WORD.findall(testo))
+    counts = Counter(_words(testo))
     ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
     return ranked[:n]

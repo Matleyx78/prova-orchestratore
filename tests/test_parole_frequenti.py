@@ -34,6 +34,11 @@ class ParoleFrequentiTest(unittest.TestCase):
     def test_digits_and_underscores_separate_words(self) -> None:
         self.assertEqual(parole_frequenti("a1b_a 42", 10), [("a", 2), ("b", 1)])
 
+    def test_unicode_numerics_separate_words(self) -> None:
+        self.assertEqual(parole_frequenti("a²b", 10), [("a", 1), ("b", 1)])
+        self.assertEqual(parole_frequenti("² ² gatto", 10), [("gatto", 1)])
+        self.assertEqual(parole_frequenti("x½y ٣", 10), [("x", 1), ("y", 1)])
+
     def test_n_larger_than_word_count(self) -> None:
         self.assertEqual(
             parole_frequenti("uno due", 10), [("due", 1), ("uno", 1)]
