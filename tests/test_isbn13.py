@@ -6,7 +6,7 @@ from src.isbn13 import isbn13_valido
 
 
 class Isbn13ValidoTest(unittest.TestCase):
-    def assert_all(self, expected: bool, texts: tuple[str, ...]) -> None:
+    def assert_all(self, expected: bool, texts: tuple[object, ...]) -> None:
         for text in texts:
             with self.subTest(text=text):
                 self.assertIs(isbn13_valido(text), expected)
@@ -54,6 +54,12 @@ class Isbn13ValidoTest(unittest.TestCase):
 
     def test_prefix_is_not_checked(self) -> None:
         self.assertIs(isbn13_valido("0" * 13), True)
+
+    def test_non_string_arguments_do_not_raise(self) -> None:
+        self.assert_all(
+            False,
+            (None, 9780306406157, b"9780306406157", list("9780306406157")),
+        )
 
 
 if __name__ == "__main__":
