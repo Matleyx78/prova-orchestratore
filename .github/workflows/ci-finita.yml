@@ -5,7 +5,9 @@ name: CI finita
 # and hands over: nobody waits for the CI.
 on:
   workflow_run:
-    workflows: [CI]
+    # The pointer check too: the machine waits for every check of the commit,
+    # so the event of the last one to finish is the one that counts.
+    workflows: [CI, Puntatore]
     types: [completed]
 
 permissions:

@@ -1,0 +1,40 @@
+name: Liberati
+
+# Starts the issues whose dependencies are now satisfied and that nobody has
+# started (tecnigrafo#1174, G19). Only by hand here, like sottomodulo.yml,
+# whose step comes first.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: sottomodulo
+  cancel-in-progress: false
+
+jobs:
+  avvia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write the missing lines
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/dipendenze.py --sottomodulo --applica
+      - name: Start the free issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # As in dopo-il-merge.yml: the start must come from the owner.
+          GH_TOKEN_UTENTE: ${{ secrets.RELAY_PAT }}
+          MOTORE_CATENA: ${{ vars.MOTORE_CATENA || 'github' }}
+          MACCHINA_DISPATCH_TOKEN: ${{ secrets.MACCHINA_DISPATCH_TOKEN }}
+          MACCHINA_REPO: ${{ vars.MACCHINA_REPO }}
+        run: |
+          numbers="$(python3 scripts/dipendenze.py --liberate)"
+          echo "Free: ${numbers:-none}"
+          for n in $numbers; do
+            bash scripts/avvia.sh "$n" "Le issue che aspettava sono chiuse."
+          done

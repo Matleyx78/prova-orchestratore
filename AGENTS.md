@@ -57,7 +57,7 @@ Il tipo si riconosce dal titolo e dall'etichetta. La scheda, se c'è, sta in
 
 | Titolo | Etichetta | Che cosa fa l'esecutore | File che può toccare |
 |---|---|---|---|
-| `[PN]` | `pacchetto` | codice e test | `src/`, `tests/` tranne `tests/verifica/casi/`; può togliere righe dai file di `tests/verifica/in-attesa/` |
+| `[PN]` | `pacchetto` | codice e test | `src/`, `tests/` tranne `tests/verifica/casi/`; può togliere righe dai file di `tests/verifica/in-attesa/`; `third_party/solid-space` solo come dice «Sottomodulo» |
 | `[RN]` | `riferimenti` | casi di riferimento per un pacchetto | solo `tests/verifica/` |
 | `[CN]` | `contratto` | corregge il contratto di `kernel/` secondo la decisione | solo `kernel/` |
 | `[IN]` | `revisione-interfacce` | verbale sulle schede, **senza pull request** | nessuno (dopo una decisione: solo `docs/schede/`) |
@@ -69,6 +69,23 @@ Il tipo si riconosce dal titolo e dall'etichetta. La scheda, se c'è, sta in
   **buco del contratto**: vedi «Buco nel contratto».
 - Se la scheda ha casi di riferimento in `tests/verifica/in-attesa/`, togli le
   loro righe: i casi devono passare. Non toccare mai i casi.
+
+### Sottomodulo
+
+`third_party/solid-space` è un sottomodulo: non modificare mai i suoi file.
+Se la issue ha la riga `**Sottomodulo di solid-space:** <commit>`, il pacchetto
+usa codice arrivato con quel commit. Sposta tu il sottomodulo, nella stessa
+pull request, a **quel** commit:
+
+```sh
+git -C third_party/solid-space fetch origin
+git -C third_party/solid-space checkout <commit>
+git add third_party/solid-space
+```
+
+Senza la riga non spostarlo, e non scriverla tu: se ti serve e manca, fermati
+(«Fermarsi per una decisione»). Nel codice importa prima `src.solid_space`, che
+rende importabili i pacchetti del sottomodulo.
 
 ### Riferimenti (`[RN]`)
 

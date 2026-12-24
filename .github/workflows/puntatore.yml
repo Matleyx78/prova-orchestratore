@@ -1,0 +1,51 @@
+name: Puntatore
+
+# A pull request that moves third_party/solid-space must point to a commit of
+# main of that repository, not earlier than the one named in the issue it
+# closes (tecnigrafo#1174, G19; ADR 0030 of Tecnigrafo, point 9). Also on
+# "edited": the issue comes from the "Closes #N" of the description.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: puntatore-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  puntatore:
+    name: Puntatore del sottomodulo
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the commit of third_party/solid-space
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          fork="$(git merge-base "$BASE" "$HEAD")"
+          before="$(git ls-tree "$fork" third_party/solid-space | awk '{print $3}')"
+          after="$(git ls-tree "$HEAD" third_party/solid-space | awk '{print $3}')"
+          if [ "$before" = "$after" ]; then
+            echo "The submodule does not move (${after:-absent})."
+            exit 0
+          fi
+          if [ -z "$before" ]; then
+            echo "The submodule is added at $after: nothing to compare with."
+            exit 0
+          fi
+          if [ -z "$after" ]; then
+            echo "::error::this pull request removes third_party/solid-space"
+            exit 1
+          fi
+          python3 scripts/dipendenze.py --controlla-puntatore "$after" --pr "$PR"
