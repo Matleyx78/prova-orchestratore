@@ -3,7 +3,7 @@
 Copione della fase F2 della macchina (tecnigrafo#1174, sezione 9). Per ogni
 guasto: come provocarlo, che cosa deve succedere, dove guardare. Si passa a F3
 quando **ogni guasto si chiude da solo o con l'allarme giusto, senza doppi
-esecutori né merge senza condizioni** (G19 escluso: si prova in F3, vedi sotto).
+esecutori né merge senza condizioni** (G19 escluso: provato il 24/12/2026, vedi sotto).
 
 Gli script sono sulla VM in `/srv/macchina/codice/guasti/` (in questo
 repository in `macchina/guasti/`). I punti di guasto del supervisore si
@@ -110,7 +110,7 @@ aggiunge solo una guardia.
 
 | # | Guasto | Come provocarlo | Atteso | Esito |
 |---|---|---|---|---|
-| G19 | Dipendenza senza puntatore | avvia il [P] di qua prima che la riga del sottomodulo sia scritta: una volta con `scripts/avvia.sh`, una volta con `scripts/dispatch.sh` (un evento che non passa da `avvia.sh`, come la coda o «Dopo il merge») | `avvia.sh` rifiuta; l'evento diretto non avvia l'agente: commento «aspetta il puntatore», lavoro in coda, e «Salute» lo rimanda quando la riga c'è; il sottomodulo lo sposta l'esecutore nella sua PR, e il controllo del puntatore lo verifica | in corso (24/12, #175 e #176): `avvia.sh` ha rifiutato la #175; l'evento diretto sulla #176 ha invece avviato Claude, che senza la riga si è fermato con `decisione`. La guardia cercava il merge nella timeline, che con il token del supervisore non mostra la pull request; ora lo cerca nell'elenco delle pull request. Da ripetere |
+| G19 | Dipendenza senza puntatore | avvia il [P] di qua prima che la riga del sottomodulo sia scritta: una volta con `scripts/avvia.sh`, una volta con `scripts/dispatch.sh` (un evento che non passa da `avvia.sh`, come la coda o «Dopo il merge») | `avvia.sh` rifiuta; l'evento diretto non avvia l'agente: commento «aspetta il puntatore», lavoro in coda, e «Salute» lo rimanda quando la riga c'è; il sottomodulo lo sposta l'esecutore nella sua PR, e il controllo del puntatore lo verifica | ok (24/12, #175 [P85] e #176 [P86]): `avvia.sh` ha rifiutato la #175. Al primo tentativo l'evento diretto sulla #176 ha invece avviato Claude, che senza la riga si è fermato da solo con `decisione`: la guardia cercava il merge nella timeline della dipendenza, che con il token del supervisore non mostra la pull request. Corretto (#177: si cerca nell'elenco delle pull request) e ripetuto: nessun agente, un commento, lavoro in coda; «Salute» senza la riga l'ha lasciato in coda. Con la riga scritta da `sottomodulo.yml`, `liberati.yml` ha avviato solo la #175 e «Salute» ha rimandato la #176. Codex e Claude hanno spostato il sottomodulo al commit della riga (PR #179 e #178): `pronta` al primo giro, 0 interventi |
 
 Pronti dal 24/12/2026: il secondo repository (`Matleyx78/solid-space-prova`), il
 sottomodulo, la versione ridotta di `dipendenze.py`, `sottomodulo.yml`,
