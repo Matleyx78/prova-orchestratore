@@ -60,7 +60,7 @@ def componi(amb: Ambiente, salute: dict) -> str:
         lines.append("Accessi da rifare: " + ", ".join(bad))
     waiting = salute.get("in_attesa") or []
     if waiting:
-        lines.append(f"Lavori in coda per quota o accessi: {len(waiting)}")
+        lines.append(f"Lavori in coda (quota, accessi, disco o puntatore): {len(waiting)}")
     if "spazio_gb" in salute:
         lines.append(f"Spazio libero: {salute['spazio_gb']} GB")
     return "\n".join(lines)

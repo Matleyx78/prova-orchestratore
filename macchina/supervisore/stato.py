@@ -91,7 +91,7 @@ class Stato:
     def credenziale_bloccata(self, agente: str) -> Optional[dict]:
         return self._read("credenziali.json", {}).get(agente)
 
-    # Jobs to send again (quota, credential, disk).
+    # Jobs to send again (quota, credential, disk, submodule pointer).
 
     # The queue is read and rewritten by the jobs of every runner and by the
     # salute timer at the same time: one lock, or a job written in between is
@@ -108,8 +108,12 @@ class Stato:
         """Remove and return the waiting jobs for which ``pronto(evento)`` is true."""
         with self.blocco("in-attesa"):
             data = self._read("in-attesa.json", [])
-            take = [e["evento"] for e in data if pronto(e["evento"])]
-            keep = [e for e in data if not pronto(e["evento"])]
+            take, keep = [], []
+            for e in data:  # asked once per job: two answers could lose it or double it
+                if pronto(e["evento"]):
+                    take.append(e["evento"])
+                else:
+                    keep.append(e)
             self._write("in-attesa.json", keep)
         return take
 

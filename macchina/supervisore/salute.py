@@ -3,7 +3,7 @@
 - jobs left "avviato" past their time limit, with no process alive: sent again
   (lavoro.py counts the restarts and stops after riprese_massime);
 - jobs "attesa-ci" for which no ci-finita arrived: the CI is checked now;
-- waiting jobs (quota, credential, disk) that can start again;
+- waiting jobs (quota, credential, disk, submodule pointer) that can start again;
 - credentials and disk space.
 The result goes to /var/lib/macchina/salute.json for the summaries.
 """
@@ -17,8 +17,9 @@ import re
 import subprocess
 from typing import Callable, Optional
 
-from . import ci, guasti, panoramica
-from .lavoro import Ambiente, evento
+from . import ci, guasti, panoramica, puntatore
+from .github import ErroreGitHub
+from .lavoro import RUOLI_CON_PUNTATORE, Ambiente, evento
 
 
 _SALVATO = re.compile(r"^accesso salvato: (\S+)$", re.MULTILINE)
@@ -62,6 +63,20 @@ def stato_credenziale(agent: str) -> tuple[int, str]:
         return 1, str(exc)
 
 
+def _puntatore(amb: Ambiente, ev: dict) -> tuple[bool, list[str]]:
+    """For a waiting job: is its issue closed, and what it still waits for (G19)."""
+    rcfg = amb.cfg["repository"].get(ev["repo"]) or {}
+    if ev["ruolo"] not in RUOLI_CON_PUNTATORE or not (rcfg.get("sottomodulo") or {}).get("repository"):
+        return False, []
+    try:
+        item = amb.gh.call("GET", f"/repos/{ev['repo']}/issues/{ev['issue']}")
+    except (ErroreGitHub, OSError) as exc:
+        return False, [f"issue non letta ({exc})"]
+    if item.get("state") == "closed":
+        return True, []
+    return False, puntatore.attese(amb.gh, rcfg, ev["repo"], item.get("body") or "")
+
+
 def controlla(amb: Ambiente, cred: Optional[Callable[[str], tuple[int, str]]] = stato_credenziale) -> dict:
     ora = amb.ora()
     report: dict = {"ora": ora.isoformat(timespec="minutes"), "azioni": [], "catene": []}
@@ -94,13 +109,29 @@ def controlla(amb: Ambiente, cred: Optional[Callable[[str], tuple[int, str]]] = 
     disco_ok = (spazio >= float(amb.cfg["limiti"]["spazio_minimo_gb"])
                 and not guasti.acceso("disco-pieno"))
 
+    # GitHub is read here, before taking the lock of the queue. A job queued
+    # in between is not in the table: it waits for the next round.
+    def chiave(ev: dict) -> str:
+        return json.dumps(ev, sort_keys=True)
+    puntatori = {chiave(e["evento"]): _puntatore(amb, e["evento"]) for e in amb.stato.in_attesa()}
+
     def ready(ev: dict) -> bool:
         a = ev.get("agente", "")
-        return (disco_ok and not amb.stato.sospeso_fino(a, ora)
-                and not amb.stato.credenziale_bloccata(a))
+        chiusa, motivi = puntatori.get(chiave(ev), (False, ["non ancora guardato"]))
+        return chiusa or (disco_ok and not motivi and not amb.stato.sospeso_fino(a, ora)
+                          and not amb.stato.credenziale_bloccata(a))
     for ev in amb.stato.prendi_in_attesa(ready):
+        if puntatori[chiave(ev)][0]:
+            # It can wait for days: the owner may have closed the issue.
+            report["azioni"].append(f"tolto dalla coda, issue chiusa: {ev['repo']}#{ev['issue']} {ev['ruolo']}")
+            continue
         amb.manda(ev)
         report["azioni"].append(f"rimandato dalla coda: {ev['repo']}#{ev['issue']} {ev['ruolo']}")
+    for e in amb.stato.in_attesa():
+        motivi = puntatori.get(chiave(e["evento"]), (False, []))[1]
+        if motivi:
+            report["azioni"].append(f"in coda per il puntatore: {e['evento']['repo']}#{e['evento']['issue']} "
+                                    f"({'; '.join(motivi)})")
     if not disco_ok and amb.stato.in_attesa():
         report["azioni"].append(f"coda ferma: {spazio:.1f} GB liberi in {catene_dir}, "
                                 f"sotto il minimo di {amb.cfg['limiti']['spazio_minimo_gb']} GB")

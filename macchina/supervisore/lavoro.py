@@ -23,11 +23,13 @@ import time
 import uuid
 from typing import Callable, Optional
 
-from . import agenti, catena as catena_mod, configurazione, guasti, protocollo, stato as stato_mod, testi
+from . import agenti, catena as catena_mod, configurazione, guasti, protocollo, puntatore, stato as stato_mod, testi
 from .github import ErroreGitHub, GitHub, con_ripetizioni
 
 RUOLI_ESECUTORE = {"esecuzione", "correzioni", "correzioni-ci", "ripresa"}
 RUOLI_REVISORE = {"revisione", "analisi"}
+# Roles that start work on an issue: they wait for the submodule pointer (G19).
+RUOLI_CON_PUNTATORE = {"esecuzione", "ripresa"}
 RUOLI_SU_PR = {"revisione", "correzioni", "correzioni-ci", "analisi"}
 
 
@@ -77,6 +79,10 @@ def evento(repo: str, issue: int, pr: Optional[int], ruolo: str, giro: int, agen
             "opzioni": {k: v for k, v in opzioni.items() if v is not None}}
 
 
+def id_evento(ev: dict) -> str:
+    return (ev.get("opzioni") or {}).get("id") or protocollo.id_lavoro(ev["issue"], ev["ruolo"], ev["giro"])
+
+
 def _valida(ev: dict) -> None:
     for key in ("repo", "issue", "ruolo", "giro", "agente"):
         if key not in ev:
@@ -110,7 +116,7 @@ def esegui(amb: Ambiente, ev: dict) -> str:
     repo, issue, ruolo, giro, agente = ev["repo"], ev["issue"], ev["ruolo"], ev["giro"], ev["agente"]
     rcfg = amb.repo_cfg(repo)
     opz = ev.get("opzioni") or {}
-    job_id = opz.get("id") or protocollo.id_lavoro(issue, ruolo, giro)
+    job_id = id_evento(ev)
 
     with amb.stato.blocco(f"catena-{repo}-{issue}"):
         ch = catena_mod.leggi(amb.gh, repo, issue, amb.autore, ev.get("pr"))
@@ -148,6 +154,11 @@ def esegui(amb: Ambiente, ev: dict) -> str:
         atteso = ch.esecutore if ruolo in RUOLI_ESECUTORE else ch.revisore
         if ruolo != "ripresa" and agente != atteso:
             raise Rifiuto(f"{ruolo} spetta a {atteso}, non a {agente}")
+
+        if ruolo in RUOLI_CON_PUNTATORE and agente == ch.esecutore:
+            motivi = puntatore.attese(amb.gh, rcfg, repo, ch.testo)
+            if motivi:
+                return _aspetta_puntatore(amb, ev, ch, job_id, tentativo, prec, motivi)
 
         ora = amb.ora()
         if amb.stato.sospeso_fino(agente, ora) or amb.stato.credenziale_bloccata(agente):
@@ -226,6 +237,32 @@ def esegui(amb: Ambiente, ev: dict) -> str:
             lettura.credenziale = True
 
         return _dopo(amb, ev, ch, marker, prec, scelta, lettura, sha_inizio, ora, sha_base)
+
+
+def _aspetta_puntatore(amb: Ambiente, ev: dict, ch: catena_mod.Catena, job_id: str,
+                       tentativo: int, prec: Optional[protocollo.Marcatore], motivi: list[str]) -> str:
+    """Queue a job that waits for the submodule pointer (G19). No attempt is used.
+
+    One entry in the queue and one comment per job, however many events ask
+    for it: avvia.sh, liberati.yml and `/riavvia` send different reasons. The
+    entry loses ``riavvio``: once the job has run, a leftover copy with it
+    would run it again.
+    """
+    if prec is not None and prec.stato == "in-coda":
+        tentativo = prec.tentativo
+    if not any(e["evento"]["repo"] == ch.repo and id_evento(e["evento"]) == job_id
+               for e in amb.stato.in_attesa()):
+        opz = {k: v for k, v in (ev.get("opzioni") or {}).items() if k != "riavvio"}
+        amb.stato.metti_in_attesa(dict(ev, opzioni=dict(opz, tentativo=tentativo)),
+                                  "il puntatore del sottomodulo")
+    marker = protocollo.Marcatore(
+        id=job_id, catena=f"{ch.repo}#{ch.issue}", pr=ch.numero_pr, ruolo=ev["ruolo"],
+        giro=ev["giro"], agente=ev["agente"], esecutore=ch.esecutore,
+        sha=ch.pr["head"]["sha"] if ch.pr else None, stato="in-coda", tentativo=tentativo)
+    scrivi(amb, ch.numero_pr or ch.issue, ch.repo, marker,
+           "aspetta il puntatore, nessun agente avviato",
+           motivi + ["Parte da solo al primo controllo «Salute» dopo che la condizione è soddisfatta."], prec)
+    return f"{job_id}: aspetta il puntatore ({'; '.join(motivi)})"
 
 
 RIPRESA = re.compile(r"^\s*\**\s*Ripresa dopo la decisione", re.MULTILINE)
