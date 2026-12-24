@@ -47,18 +47,15 @@ def ha_riga(testo: str, riga: str) -> bool:
 
 
 def _merge_che_chiude(gh: GitHub, repo: str, issue: int, ramo: str) -> Optional[dict]:
-    """A pull request merged into the main branch of ``repo`` that closes ``issue``."""
-    seen = set()
-    for event in gh.pages(f"/repos/{repo}/issues/{issue}/timeline"):
-        src = (event.get("source") or {}).get("issue") or {}
-        number = src.get("number")
-        where = (src.get("repository") or {}).get("full_name") or repo
-        if (event.get("event") != "cross-referenced" or number in seen
-                or where.lower() != repo.lower()
-                or not (src.get("pull_request") or {}).get("merged_at")):
-            continue
-        seen.add(number)
-        pull = gh.call("GET", f"/repos/{repo}/pulls/{number}")
+    """A pull request merged into the main branch of ``repo`` that closes ``issue``.
+
+    From the list of the pull requests, not from the timeline of the issue: a
+    token that is not granted that repository gets a public timeline without
+    the reference to the pull request, and no error (G19, 24/12/2026: the
+    guard read "closed without a pull request" and let the agent start). The
+    list is complete, or the read fails and the job waits.
+    """
+    for pull in gh.pages(f"/repos/{repo}/pulls?state=closed&base={ramo}"):
         if (pull.get("merged_at") and pull["base"]["ref"] == ramo
                 and issue in {int(n) for n in CHIUDE.findall(pull.get("body") or "")}):
             return pull

@@ -134,14 +134,10 @@ class FintoGitHub:
         m = re.match(r"/repos/([^/]+/[^/]+)/issues/(\d+)/comments$", path)
         if m:
             return iter(list(self.comments.get((m.group(1), int(m.group(2))), [])))
-        m = re.match(r"/repos/([^/]+/[^/]+)/issues/(\d+)/timeline$", path)
+        m = re.match(r"/repos/([^/]+/[^/]+)/pulls\?state=closed&base=(\w+)$", path)
         if m:
-            # The pull requests of the same repository that name the issue.
-            return iter([{"event": "cross-referenced", "source": {"issue": {
-                "number": i["number"], "repository": {"full_name": r},
-                "pull_request": {"merged_at": i.get("merged_at")}}}}
-                for (r, _), i in self.issues.items()
-                if r == m.group(1) and "head" in i and f"#{m.group(2)}" in i["body"]])
+            return iter([i for (r, _), i in self.issues.items() if r == m.group(1) and "head" in i
+                         and i["state"] == "closed" and i["base"]["ref"] == m.group(2)])
         m = re.match(r"/repos/([^/]+/[^/]+)/commits/([0-9a-f]+)/check-runs$", path)
         if m:
             return iter(list(self.checks.get((m.group(1), m.group(2)), [])))

@@ -390,6 +390,10 @@ scrive **un** commento «aspetta il puntatore», mette il lavoro in coda e
 - La riga la scrive `sottomodulo.yml` (o `liberati.yml`), mai a mano.
 - «non si legge (GitHub 404)»: numero sbagliato, oppure il token del supervisore
   non vede quel repository (serve se è privato).
+- Il token del supervisore non comprende il repository del sottomodulo: se è
+  pubblico lo legge lo stesso, ma la *timeline* delle issue arriva **senza** i
+  rimandi alle pull request, e senza errore (24/12/2026). Per questo la guardia
+  e `dipendenze.py` cercano il merge nell'elenco delle pull request.
 - Se la issue che aspetta viene chiusa, «Salute» toglie il lavoro dalla coda.
 - Il repository si scrive in `macchina.toml`, `[repository."…".sottomodulo]`; per
   spegnere la guardia, nel file locale `/etc/macchina/macchina.toml`:

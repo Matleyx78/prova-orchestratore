@@ -148,6 +148,42 @@ class PuntatoreTest(Base):
                 self.assertEqual(len(self._coda()), 1)
         self.assertEqual(self.agente.lavori, [])
 
+    def test_elenco_delle_pr_non_letto_aspetta(self) -> None:
+        # The issue is readable, the pull requests are not: never "no merge".
+        self._unita()
+        vera = self.gh.pages
+
+        def pages(path):
+            if path.startswith(f"/repos/{SS}/pulls"):
+                raise ErroreGitHub(403, "not accessible", path)
+            return vera(path)
+        with mock.patch.object(self.gh, "pages", pages):
+            self.assertIn("GitHub 403", lavoro.esegui(self.amb, self._ev()))
+        self.assertEqual(self.agente.lavori, [])
+
+    def test_non_usa_la_timeline(self) -> None:
+        # G19, 24/12/2026: with the token of the supervisor the timeline hid
+        # the pull request, and the agent started.
+        self._unita()
+        chieste = []
+        vera = self.gh.pages
+        with mock.patch.object(self.gh, "pages", lambda p: chieste.append(p) or vera(p)):
+            lavoro.esegui(self.amb, self._ev())
+        self.assertFalse([p for p in chieste if "timeline" in p])
+
+    def test_ripresa_dopo_una_decisione_aspetta_una_volta(self) -> None:
+        # The state left by the failed test on #176: job closed with a
+        # decision, then restarted by the owner without the line.
+        self._unita()
+        self.gh.commento_di(REPO, 10, protocollo.Marcatore(
+            id="10-esecuzione-g0", catena=f"{REPO}#10", ruolo="esecuzione", giro=0, agente="codex",
+            esecutore="codex", stato="concluso", tentativo=1).testo())
+        self.assertIn("manca la riga", lavoro.esegui(self.amb, self._ev(riavvio=1)))
+        self.issue["body"] = DIPENDE + RIGA
+        salute.controlla(self.amb, cred=None)
+        [ev] = self.eventi()
+        self.assertIn("attesa CI", lavoro.esegui(self.amb, ev))
+
     def test_spenta_senza_configurazione(self) -> None:
         for sub in ({"repository": "", "riga": "x"}, None):
             rcfg = dict(self.amb.cfg["repository"][REPO], sottomodulo=sub)

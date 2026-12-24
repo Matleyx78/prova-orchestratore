@@ -110,7 +110,7 @@ aggiunge solo una guardia.
 
 | # | Guasto | Come provocarlo | Atteso | Esito |
 |---|---|---|---|---|
-| G19 | Dipendenza senza puntatore | avvia il [P] di qua prima che la riga del sottomodulo sia scritta: una volta con `scripts/avvia.sh`, una volta con `scripts/dispatch.sh` (un evento che non passa da `avvia.sh`, come la coda o «Dopo il merge») | `avvia.sh` rifiuta; l'evento diretto non avvia l'agente: commento «aspetta il puntatore», lavoro in coda, e «Salute» lo rimanda quando la riga c'è; il sottomodulo lo sposta l'esecutore nella sua PR, e il controllo del puntatore lo verifica | da fare (non fatto durante F3) |
+| G19 | Dipendenza senza puntatore | avvia il [P] di qua prima che la riga del sottomodulo sia scritta: una volta con `scripts/avvia.sh`, una volta con `scripts/dispatch.sh` (un evento che non passa da `avvia.sh`, come la coda o «Dopo il merge») | `avvia.sh` rifiuta; l'evento diretto non avvia l'agente: commento «aspetta il puntatore», lavoro in coda, e «Salute» lo rimanda quando la riga c'è; il sottomodulo lo sposta l'esecutore nella sua PR, e il controllo del puntatore lo verifica | in corso (24/12, #175 e #176): `avvia.sh` ha rifiutato la #175; l'evento diretto sulla #176 ha invece avviato Claude, che senza la riga si è fermato con `decisione`. La guardia cercava il merge nella timeline, che con il token del supervisore non mostra la pull request; ora lo cerca nell'elenco delle pull request. Da ripetere |
 
 Pronti dal 24/12/2026: il secondo repository (`Matleyx78/solid-space-prova`), il
 sottomodulo, la versione ridotta di `dipendenze.py`, `sottomodulo.yml`,

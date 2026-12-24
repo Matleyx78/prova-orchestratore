@@ -111,21 +111,12 @@ def closed_numbers(text: str) -> list[int]:
 
 def closing(gh: GitHub, repo: str, issue: int) -> dict | None:
     """The latest pull request merged into main of `repo` that closes `issue`.
-    The timeline lists the pull requests that mention the issue."""
-    found = []
-    seen = set()
-    for event in gh.pages(f"repos/{repo}/issues/{issue}/timeline"):
-        src = (event.get("source") or {}).get("issue") or {}
-        number = src.get("number")
-        where = (src.get("repository") or {}).get("full_name") or repo
-        if (event.get("event") != "cross-referenced" or number in seen or not same(where, repo)
-                or not (src.get("pull_request") or {}).get("merged_at")):
-            continue
-        seen.add(number)
-        pull = gh.call("GET", f"repos/{repo}/pulls/{number}")
-        if (issue in closed_numbers(pull.get("body")) and pull.get("merged_at")
-                and pull.get("merge_commit_sha") and pull["base"]["ref"] == MAIN):
-            found.append(pull)
+    Read from the list of the pull requests, not from the timeline of the
+    issue: a token that is not granted `repo` gets a public timeline without
+    the reference to the pull request, and no error (G19, 24/12/2026)."""
+    found = [p for p in gh.pages(f"repos/{repo}/pulls?state=closed&base={MAIN}")
+             if p.get("merged_at") and p.get("merge_commit_sha") and p["base"]["ref"] == MAIN
+             and issue in closed_numbers(p.get("body"))]
     return max(found, key=lambda p: (p["merged_at"], p["number"])) if found else None
 
 
