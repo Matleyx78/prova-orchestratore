@@ -21,7 +21,6 @@ class FakeGitHub:
         self.issues = {(SS, 1): {"number": 1, "state": "closed", "body": "", "labels": []}}
         self.pulls = {(SS, 2): {"number": 2, "body": "Closes #1", "merged_at": "2026-12-24T10:00:00Z",
                                 "merge_commit_sha": NEW, "base": {"ref": "main"}}}
-        self.mentions = {1: [2]}
         self.comments = {}
         self.writes = []
         self.order = [OLD, NEW, "main"]
@@ -51,10 +50,8 @@ class FakeGitHub:
 
     def pages(self, path):
         parts = path.split("?")[0].split("/")
-        if parts[-1] == "timeline":
-            return [{"event": "cross-referenced", "source": {"issue": {
-                "number": n, "pull_request": {"merged_at": self.pulls[(SS, n)]["merged_at"]},
-                "repository": {"full_name": SS}}}} for n in self.mentions.get(int(parts[4]), [])]
+        if parts[-1] == "pulls":
+            return [dict(v) for (repo, _), v in self.pulls.items() if repo == "/".join(parts[1:3])]
         if parts[-1] == "comments":
             return self.comments.get(int(parts[4]), [])
         return [dict(v) for (repo, _), v in self.issues.items() if repo == HOME and v["state"] == "open"]
@@ -85,10 +82,10 @@ class DipendenzeTest(unittest.TestCase):
         self.assertIn("ancora aperta", self.run_main("--pronta", "10")[1])
 
     def test_closed_without_a_merge_does_not_wait(self):
-        self.gh.mentions = {}
         self.gh.add(10, DEPS)
+        self.gh.pulls[(SS, 2)]["merged_at"] = None  # closed, not merged
         self.assertEqual(self.run_main("--pronta", "10")[0], 0)
-        self.gh.mentions = {1: [2]}
+        self.gh.pulls[(SS, 2)]["merged_at"] = "2026-12-24T10:00:00Z"
         self.gh.pulls[(SS, 2)]["body"] = "Vedi #1"  # mentions, does not close
         self.assertEqual(self.run_main("--pronta", "10")[0], 0)
 
