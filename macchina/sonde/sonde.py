@@ -260,7 +260,7 @@ def credenziale_assente() -> None:
     shutil.copytree("/var/lib/agente-codex/codex", tmp, ignore=shutil.ignore_patterns("auth.json", "sessions"))
     sh(["chown", "-R", "agente-codex:agente-codex", str(tmp)])
     job = {"agente": "codex", "repo": REPO, "clone": "/srv/catene/codex/sonde", "ramo": None,
-           "ramo_principale": "main", "prompt": "rispondi ok", "modello": "gpt-6.1-sol",
+           "ramo_principale": "main", "prompt": "rispondi ok", "modello": "gpt-6.2-sol",
            "impegno": "medium", "sessione": str(uuid.uuid4()), "ripresa": None}
     res = subprocess.run(
         ["systemd-run", "--quiet", "--pipe", "--wait", "--collect", "--uid=agente-codex",
@@ -268,7 +268,7 @@ def credenziale_assente() -> None:
          "-E", f"CODEX_HOME={tmp}", "-E", "PATH=/usr/local/bin:/usr/bin:/bin",
          "/usr/bin/python3", "-I", str(CODICE / "supervisore" / "dentro.py"), "codex"],
         input="\n" + json.dumps(job) + "\n", capture_output=True, text=True, timeout=600)
-    let = agenti.Lettura("codex", configurazione.Scelta("gpt-6.1-sol", "medium", "sonda"))
+    let = agenti.Lettura("codex", configurazione.Scelta("gpt-6.2-sol", "medium", "sonda"))
     let.leggi_righe(res.stdout.splitlines())
     shutil.rmtree(tmp, ignore_errors=True)
     riga("codex: accesso mancante riconosciuto come credenziale", "ok" if let.credenziale else "NO",
@@ -281,7 +281,7 @@ def claude_init() -> None:
     bad.write_text('{"permissions": {"allow": [42]}, "enableAllProjectMcpServers": "forse"')
     sh(["chown", "agente-claude:agente-claude", str(bad)])
     script = ('CLAUDE_CODE_OAUTH_TOKEN="$(cat /var/lib/agente-claude/token)" HOME=/home/agente-claude '
-              'claude -p "rispondi solo ok" --model claude-opus-5-5 --effort low --output-format stream-json '
+              'claude -p "rispondi solo ok" --model claude-opus-5-6 --effort low --output-format stream-json '
               f'--verbose --permission-mode dontAsk --setting-sources user --settings {bad} --max-turns 1')
     res = sh(["runuser", "-u", "agente-claude", "--", "bash", "-c", script], timeout=300)
     init = next((json.loads(l) for l in res.stdout.splitlines()

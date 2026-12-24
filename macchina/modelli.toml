@@ -9,32 +9,32 @@ impegni_ammessi = ["medium", "high", "xhigh"]
 massimo_escalation = "xhigh"
 
 [codex.fasce]
-leggera = { modello = "gpt-6.1-sol", impegno = "medium" }
-media = { modello = "gpt-6.1-sol", impegno = "high" }
-forte = { modello = "gpt-6.1-sol", impegno = "high" }
+leggera = { modello = "gpt-6.2-sol", impegno = "medium" }
+media = { modello = "gpt-6.2-sol", impegno = "high" }
+forte = { modello = "gpt-6.2-sol", impegno = "high" }
 
 [codex.ruoli]
-revisione = { modello = "gpt-6.1-sol", impegno = "high" }
-riferimenti = { modello = "gpt-6.1-sol", impegno = "high" }
-correzioni = { modello = "gpt-6.1-sol", impegno = "high" }
-ripresa = { modello = "gpt-6.1-sol", impegno = "high" }
-analisi = { modello = "gpt-6.1-sol", impegno = "medium" }
+revisione = { modello = "gpt-6.2-sol", impegno = "high" }
+riferimenti = { modello = "gpt-6.2-sol", impegno = "high" }
+correzioni = { modello = "gpt-6.2-sol", impegno = "high" }
+ripresa = { modello = "gpt-6.2-sol", impegno = "high" }
+analisi = { modello = "gpt-6.2-sol", impegno = "medium" }
 
 [claude]
 impegni_ammessi = ["low", "medium", "high", "xhigh", "max"]
 massimo_escalation = "xhigh"
 
 [claude.fasce]
-leggera = { modello = "claude-opus-5-5", impegno = "medium" }
-media = { modello = "claude-opus-5-5", impegno = "medium" }
-forte = { modello = "claude-opus-5-5", impegno = "high" }
+leggera = { modello = "claude-opus-5-6", impegno = "medium" }
+media = { modello = "claude-opus-5-6", impegno = "medium" }
+forte = { modello = "claude-opus-5-6", impegno = "high" }
 
 [claude.ruoli]
-revisione = { modello = "claude-opus-5-5", impegno = "high" }
-riferimenti = { modello = "claude-opus-5-5", impegno = "high" }
-correzioni = { modello = "claude-opus-5-5", impegno = "high" }
-ripresa = { modello = "claude-opus-5-5", impegno = "high" }
-analisi = { modello = "claude-opus-5-5", impegno = "medium" }
+revisione = { modello = "claude-opus-5-6", impegno = "high" }
+riferimenti = { modello = "claude-opus-5-6", impegno = "high" }
+correzioni = { modello = "claude-opus-5-6", impegno = "high" }
+ripresa = { modello = "claude-opus-5-6", impegno = "high" }
+analisi = { modello = "claude-opus-5-6", impegno = "medium" }
 
 # Issue difficulty label → band.
 [etichette]
