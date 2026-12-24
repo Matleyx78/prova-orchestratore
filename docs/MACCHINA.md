@@ -377,6 +377,28 @@ RIAVVIO=1 scripts/passa.sh <agente> <pr> revisione <N>         # un passaggio
 quel lavoro. Senza, un evento ripetuto non fa niente (è il comportamento
 voluto contro i doppioni).
 
+## Un lavoro che aspetta il puntatore (G19)
+
+Un pacchetto che dipende dal repository del sottomodulo (`**Dipende da:**
+owner/solid-space#N`) non parte finché quella issue è aperta, o finché, dopo il
+merge, manca la riga `**Sottomodulo di solid-space:** <commit>`. `avvia.sh` lo
+rifiuta; se l'evento arriva per un'altra strada, la macchina non avvia l'agente:
+scrive **un** commento «aspetta il puntatore», mette il lavoro in coda e
+«Salute» lo rimanda quando la condizione è soddisfatta (fra le sue azioni:
+«in coda per il puntatore», con il motivo). Non serve `/riavvia`.
+
+- La riga la scrive `sottomodulo.yml` (o `liberati.yml`), mai a mano.
+- «non si legge (GitHub 404)»: numero sbagliato, oppure il token del supervisore
+  non vede quel repository (serve se è privato).
+- Se la issue che aspetta viene chiusa, «Salute» toglie il lavoro dalla coda.
+- Il repository si scrive in `macchina.toml`, `[repository."…".sottomodulo]`; per
+  spegnere la guardia, nel file locale `/etc/macchina/macchina.toml`:
+
+  ```toml
+  [repository."Matleyx78/prova-orchestratore".sottomodulo]
+  repository = ""
+  ```
+
 ## Che cosa dicono le sonde di F0 (20/12/2026)
 
 Le sonde complete sono girate con le CLI vere, prima di questa correzione:

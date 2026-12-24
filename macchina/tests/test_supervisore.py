@@ -348,7 +348,8 @@ class CatenaTest(Base):
 
         # 2. CI green → review round 1 to Claude.
         gh.controlli(REPO, "a" * 40, ("test", "completed", "success"),
-                     ("Separazione dei riferimenti", "completed", "success"))
+                     ("Separazione dei riferimenti", "completed", "success"),
+                     ("Puntatore del sottomodulo", "completed", "success"))
         ci.gestisci(self.amb, {"repo": REPO, "sha": "a" * 40, "pr": 20})
         [ev] = self.eventi()
         self.assertEqual((ev["ruolo"], ev["giro"], ev["agente"]), ("revisione", 1, "claude"))
@@ -360,7 +361,8 @@ class CatenaTest(Base):
 
         # 4. corrections; CI already green when the agent ends → review 2 at once.
         gh.controlli(REPO, "b" * 40, ("test", "completed", "success"),
-                     ("Separazione dei riferimenti", "completed", "success"))
+                     ("Separazione dei riferimenti", "completed", "success"),
+                     ("Puntatore del sottomodulo", "completed", "success"))
         lavoro.esegui(self.amb, ev)
         [ev] = self.eventi()
         self.assertEqual((ev["ruolo"], ev["giro"]), ("revisione", 2))
@@ -375,7 +377,8 @@ class CatenaTest(Base):
 
     def _verde(self, sha: str) -> None:
         self.gh.controlli(REPO, sha, ("test", "completed", "success"),
-                          ("Separazione dei riferimenti", "completed", "success"))
+                          ("Separazione dei riferimenti", "completed", "success"),
+                          ("Puntatore del sottomodulo", "completed", "success"))
 
     def test_correzioni_senza_commit_tornano_in_revisione(self) -> None:
         # F3, night 1 (#87): the only blocker was the title of the pull
@@ -734,7 +737,8 @@ class CiTest(Base):
                                      giro=k - 1, agente="codex", esecutore="codex", sha=sha, stato="attesa-ci")
             self.gh.commento_di(REPO, 20, m.testo())
             self.gh.controlli(REPO, sha, ("test", "completed", "failure"),
-                              ("Separazione dei riferimenti", "completed", "success"))
+                              ("Separazione dei riferimenti", "completed", "success"),
+                              ("Puntatore del sottomodulo", "completed", "success"))
             ci.gestisci(self.amb, {"repo": REPO, "sha": sha, "pr": 20})
             [ev] = self.eventi()
             self.assertEqual(ev["ruolo"], "correzioni-ci")
@@ -749,14 +753,16 @@ class CiTest(Base):
             id="10-correzioni-ci-g3", catena=f"{REPO}#10", pr=20, ruolo="correzioni-ci", giro=3,
             agente="codex", esecutore="codex", sha=sha, stato="attesa-ci", tentativo=2).testo())
         self.gh.controlli(REPO, sha, ("test", "completed", "failure"),
-                          ("Separazione dei riferimenti", "completed", "success"))
+                          ("Separazione dei riferimenti", "completed", "success"),
+                          ("Puntatore del sottomodulo", "completed", "success"))
         ci.gestisci(self.amb, {"repo": REPO, "sha": sha, "pr": 20})
         [ev] = self.eventi()
         self.assertEqual((ev["ruolo"], ev["agente"]), ("analisi", "claude"))
 
     def test_rilancio_una_volta(self) -> None:
         self.gh.controlli(REPO, "d" * 40, ("test", "completed", "cancelled"),
-                          ("Separazione dei riferimenti", "completed", "success"))
+                          ("Separazione dei riferimenti", "completed", "success"),
+                          ("Puntatore del sottomodulo", "completed", "success"))
         out = ci.gestisci(self.amb, {"repo": REPO, "sha": "d" * 40, "pr": 20})
         self.assertIn("rilancio", out[0])
         self.assertEqual(self.gh.rilanci, [77])
@@ -769,7 +775,8 @@ class CiTest(Base):
         # the wait. With one runner, the repeated job runs after the review
         # has written its round: it must not send a second review (giro 2).
         self.gh.controlli(REPO, "d" * 40, ("test", "completed", "success"),
-                          ("Separazione dei riferimenti", "completed", "success"))
+                          ("Separazione dei riferimenti", "completed", "success"),
+                          ("Puntatore del sottomodulo", "completed", "success"))
         import os
         os.environ["CATENA_GUASTO"] = "prima-transizione"
         try:

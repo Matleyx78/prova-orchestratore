@@ -17,9 +17,17 @@ modello_non_verificato = "ferma"
 
 [repository."Matleyx78/prova-orchestratore"]
 # Check names that must be present and green on the head commit.
-controlli_attesi = ["test", "Separazione dei riferimenti"]
+controlli_attesi = ["test", "Separazione dei riferimenti", "Puntatore del sottomodulo"]
 # Command that the agent runs before pushing (pre-verification, R4).
 preverifica = "python3 -m unittest discover -s tests -t ."
+ramo_principale = "main"
+
+# Repository mounted as third_party/solid-space, and the line of the issues
+# that names its commit: a package that depends on it does not start without
+# the line (G19). `repository = ""` switches the guard off.
+[repository."Matleyx78/prova-orchestratore".sottomodulo]
+repository = "Matleyx78/solid-space-prova"
+riga = "Sottomodulo di solid-space"
 ramo_principale = "main"
 
 [limiti]

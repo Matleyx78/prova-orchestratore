@@ -35,6 +35,7 @@ class Catena:
     commenti_issue: list
     commenti_pr: list
     marcatori: list  # protocollo.Marcatore, issue and PR together, oldest first
+    testo: str = ""  # description of the issue
 
     @property
     def revisore(self) -> Optional[str]:
@@ -116,4 +117,5 @@ def leggi(gh: GitHub, repo: str, issue: int, autore: str, pr: Optional[int] = No
     # the field stays the source when present.
     if markers:
         executor = markers[-1].esecutore
-    return Catena(repo, issue, labels, executor, pr_data, c_issue, c_pr, markers)
+    return Catena(repo, issue, labels, executor, pr_data, c_issue, c_pr, markers,
+                  data.get("body") or "")
