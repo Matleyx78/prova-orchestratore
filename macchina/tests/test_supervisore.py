@@ -218,7 +218,7 @@ class ModelliTest(unittest.TestCase):
     def test_scelte(self) -> None:
         self.assertEqual(self.m.scegli("codex", "esecuzione", "media").impegno, "high")
         self.assertEqual(self.m.scegli("claude", "revisione", None).impegno, "high")
-        self.assertEqual(self.m.scegli("codex", "correzioni-ci", None).modello, "gpt-6.1-sol")
+        self.assertEqual(self.m.scegli("codex", "correzioni-ci", None).modello, "gpt-6.2-sol")
 
     def test_rifiuti(self) -> None:
         with self.assertRaises(configurazione.ErroreConfigurazione):

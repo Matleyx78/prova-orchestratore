@@ -20,7 +20,7 @@
 set -euo pipefail
 
 # Pinned versions (4.9): a new version is tried on a probe and adopted by hand.
-CLAUDE_VER=2.1.353
+CLAUDE_VER=2.1.357
 CODEX_VER=0.179.0
 NODE_MAJOR=22
 QT_VER=6.12.0
