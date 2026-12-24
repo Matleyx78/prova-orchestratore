@@ -1,0 +1,27 @@
+name: Sottomodulo
+
+# Writes the line "**Sottomodulo di solid-space:** <commit>" in the open issues
+# whose dependencies in the submodule repository are all closed
+# (tecnigrafo#1174, G19). Only by hand here: with a cron the line could appear
+# in the middle of the test.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: sottomodulo
+  cancel-in-progress: false
+
+jobs:
+  scrivi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write the missing lines
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/dipendenze.py --sottomodulo --applica

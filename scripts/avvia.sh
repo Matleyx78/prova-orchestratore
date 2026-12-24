@@ -20,6 +20,16 @@ esac
 
 labels="$(gh api "repos/$repo/issues/$issue/labels" --jq '.[].name')"
 
+# Dependencies (tecnigrafo#1174, G19): an issue that waits for another one, or
+# for its submodule line, is not started. A failed read is not a "yes".
+status=0
+waits="$(GH_TOKEN="$token" python3 "$(dirname "$0")/dipendenze.py" --pronta "$issue")" || status=$?
+case "$status" in
+  0) ;;
+  1) printf 'issue #%s not started, it waits:\n%s\n' "$issue" "$waits"; exit 0 ;;
+  *) echo "issue #$issue not started: dependencies not read" >&2; exit 1 ;;
+esac
+
 # Machine of the chain (tecnigrafo#1174): with MOTORE_CATENA=locale the start
 # is a repository_dispatch for the machine, never a mention. RIAVVIO=1 asks
 # for a new attempt of a job that stopped (after removing `ferma`).
