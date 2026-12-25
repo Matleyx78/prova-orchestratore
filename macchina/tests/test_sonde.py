@@ -45,7 +45,11 @@ class CompilaTest(unittest.TestCase):
 
     def test_giudizio(self) -> None:
         verdi = {"test": self.VERDE, "verifica": self.VERDE}
-        self.assertEqual(sonde.giudica_compila(verdi, 520, 0, 0), [])
+        self.assertEqual(sonde.giudica_compila(verdi, 0, 520, 0, 0), [])
+        self.assertEqual(sonde.giudica_compila(verdi, 500, 20, 0, 0, cache_piena=True), [])
+        # 25/12/2026: "ok", but Claude had compiled again what Codex had just compiled.
+        [got] = sonde.giudica_compila(verdi, 2, 526, 0, 0, cache_piena=True)
+        self.assertTrue(got.startswith("ccache non comune"), got)
         for registri, usati, uccisi, uscita, atteso in (
                 ({"test": self.ROSSO, "verifica": self.VERDE}, 520, 0, 0, "test: "),
                 ({"test": self.VERDE}, 520, 0, 0, "verifica: "),
@@ -54,7 +58,7 @@ class CompilaTest(unittest.TestCase):
                 (verdi, 520, None, 0, "memoria"),
                 (verdi, 520, 0, 1, "uscita 1")):
             with self.subTest(atteso=atteso):
-                got = sonde.giudica_compila(registri, usati, uccisi, uscita)
+                got = sonde.giudica_compila(registri, 0, usati, uccisi, uscita)
                 self.assertEqual(len(got), 1)
                 self.assertTrue(got[0].startswith(atteso), got)
 

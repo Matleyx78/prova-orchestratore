@@ -345,12 +345,16 @@ def test_passati(testo: str) -> int:
     return int(match.group(1)) if match else 0
 
 
-def giudica_compila(registri: dict[str, str], usati: int, uccisi: int | None, uscita: int | None) -> list[str]:
-    """What is wrong with a build of Tecnigrafo inside a session; empty when it is fine."""
+def giudica_compila(registri: dict[str, str], riusati: int, compilati: int, uccisi: int | None,
+                    uscita: int | None, cache_piena: bool = False) -> list[str]:
+    """What is wrong with a build of Tecnigrafo inside a session; empty when it is
+    fine. ``cache_piena``: the other agent has just compiled the same files."""
     problemi = [f"{nome}: test non tutti verdi o non finiti" for nome in ("test", "verifica")
                 if not test_passati(registri.get(nome, ""))]
-    if usati <= 0:
+    if riusati + compilati <= 0:
         problemi.append("ccache non usata")
+    elif cache_piena and riusati <= compilati:
+        problemi.append("ccache non comune: ricompilato ciò che l'altro agente aveva appena compilato")
     if uccisi is None:
         problemi.append("memoria del lavoro non letta")
     elif uccisi:
@@ -358,6 +362,10 @@ def giudica_compila(registri: dict[str, str], usati: int, uccisi: int | None, us
     if uscita != 0:
         problemi.append(f"uscita {uscita}")
     return problemi
+
+
+# Agents whose build went well in this run: the next one finds their cache.
+_compilato: set[str] = set()
 
 
 def compila(agent: str) -> None:
@@ -382,7 +390,10 @@ def compila(agent: str) -> None:
         except OSError:
             pass
     riusati, compilati = dopo[0] - prima[0], dopo[1] - prima[1]
-    problemi = giudica_compila(registri, riusati + compilati, let.uccisi_memoria, let.uscita)
+    problemi = giudica_compila(registri, riusati, compilati, let.uccisi_memoria, let.uscita,
+                               bool(_compilato - {agent}))
+    if not problemi:
+        _compilato.add(agent)
     riga(f"{agent}: Tecnigrafo compila e passa i test in una sessione", "NO" if problemi else "ok",
          f"{'; '.join(problemi) or 'nessun problema'}; {minuti:.0f} min; "
          f"test {test_passati(registri.get('test', ''))}, verifica {test_passati(registri.get('verifica', ''))}; "

@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -185,6 +186,23 @@ class AmbienteTest(unittest.TestCase):
         # The sandbox of Codex must be able to write where the cache is.
         installa = (dentro.CODICE / "installa").read_text(encoding="utf-8")
         self.assertIn('writable_roots = ["/srv/catene/ccache"]', installa)
+
+    @unittest.skipUnless(shutil.which("ccache") and shutil.which("g++"), "serve ccache")
+    def test_cache_comune_ai_due_agenti(self) -> None:
+        # Codex adds LC_CTYPE to the environment of its commands.
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            with mock.patch.dict(os.environ, {"HOME": tmp}), mock.patch.object(dentro, "CATENE", base):
+                env = dentro.prepare_home("t")
+            for agente, altre in (("codex", {"LC_CTYPE": "C.UTF-8"}), ("claude", {})):
+                clone = base / agente / "tg-1"
+                clone.mkdir(parents=True)
+                (clone / "x.cpp").write_text("int f() { return 1; }\n")
+                subprocess.run(["ccache", "g++", "-g", "-c", str(clone / "x.cpp"), "-o", "x.o"], cwd=clone,
+                               env={**{k: v for k, v in env.items() if k != "LC_CTYPE"}, **altre}, check=True)
+            stats = subprocess.run(["ccache", "--print-stats"], env=env, capture_output=True, text=True).stdout
+        self.assertIn("cache_miss\t1\n", stats)
+        self.assertIn("direct_cache_hit\t1\n", stats)
 
     def test_risorse(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
