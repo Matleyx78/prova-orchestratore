@@ -6,6 +6,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import stat
 import subprocess
 import sys
@@ -156,6 +157,20 @@ class PuliziaTest(unittest.TestCase):
         dentro.prepare_clone(job, env)
         self.assertGreater(fetch.stat().st_mtime, 1000)
 
+    def test_home_rimaste(self) -> None:
+        base, fuori = self.catene / "lavori", self.catene / "fuori"
+        dentro.togli_home(base, self.ORA)  # no job has run yet
+        for nome, ore in (("vecchia", 4.1), ("in-uso", 3.9)):
+            (base / nome / ".claude").mkdir(parents=True)
+            os.utime(base / nome, (self.ORA - ore * 3600,) * 2)
+        fuori.mkdir()
+        os.utime(fuori, (0, 0))
+        (base / "collegamento").symlink_to(fuori)
+        (base / "rotto").symlink_to(self.catene / "manca")
+        dentro.togli_home(base, self.ORA)
+        self.assertEqual({p.name for p in base.iterdir()}, {"in-uso", "collegamento", "rotto"})
+        self.assertTrue(fuori.exists())
+
     def test_piu_lunga_di_ogni_lavoro(self) -> None:
         cfg = tomllib.loads((dentro.CODICE / "macchina.toml").read_text(encoding="utf-8"))["limiti"]
         self.assertGreater(dentro.ORE_BUILD * 60, max(cfg["minuti"].values()) + cfg["attesa_github_minuti"])
@@ -191,9 +206,12 @@ class AvviaAgenteTest(unittest.TestCase):
 
     def _lancia(self, *args: str) -> str:
         with tempfile.TemporaryDirectory() as tmp:
-            for nome in ("systemd-run", "runuser", "install", "rm"):
+            # runuser runs the command that makes the home, in the test folder.
+            for nome, testo in (("systemd-run", 'echo systemd-run "$@"'),
+                                ("runuser", 'if [ "$4" != sh ]; then echo runuser "$@"; exit; fi\n'
+                                            f'shift 3; exec "$1" "$2" "$3" "$4" "{tmp}$5"')):
                 finto = pathlib.Path(tmp) / nome
-                finto.write_text(f'#!/bin/sh\necho {nome} "$@"\n')
+                finto.write_text(f"#!/bin/sh\n{testo}\n")
                 finto.chmod(0o755)
             res = subprocess.run(["bash", str(dentro.CODICE / "bin" / "avvia-agente"), *args],
                                  capture_output=True, text=True, stdin=subprocess.DEVNULL,
@@ -209,6 +227,18 @@ class AvviaAgenteTest(unittest.TestCase):
                 self.assertIn(f"CMAKE_BUILD_PARALLEL_LEVEL={jobs} ", out)
                 self.assertIn("OOMPolicy=continue", out)
                 self.assertIn(f"CPUQuota={cpu} ", out)
+
+    def test_una_home_per_lavoro(self) -> None:
+        # Two sessions of Claude run together: a start must not touch the home
+        # of the other one, and each home goes away with its own job.
+        case = set()
+        for _ in range(2):
+            out = self._lancia("claude", "400%", "8G", "7200")
+            [casa] = re.findall(r" HOME=(\S+)", out)
+            self.assertRegex(casa, r"/home/agente-claude/lavori/\w{8}$")
+            self.assertIn(f"-p ExecStopPost=-/usr/bin/rm -rf --one-file-system {casa} ", out)
+            case.add(pathlib.Path(casa).name)
+        self.assertEqual(len(case), 2)
 
     def test_pulizia(self) -> None:
         out = self._lancia("claude", "--pulizia")

@@ -24,7 +24,12 @@ modello_non_verificato = "ferma"
 #                       (at most once for a stop of the executor and once in
 #                       review, per chain); false or absent: to the owner;
 #   caso_diretto        true: after the analysis of a red CI the executor gets
-#                       one more attempt, when the analysis says «Caso diretto:».
+#                       one more attempt, when the analysis says «Caso diretto:»;
+#   rilanci_senza_macchina  how many times the repository itself runs again the
+#                       jobs that GitHub cancelled without a machine for them:
+#                       the supervisor waits for those, then stops the chain.
+#                       Absent: one run again by the supervisor, as for any
+#                       failure of the infrastructure.
 [repository."Matleyx78/prova-orchestratore"]
 # Check names that must be present and green on the head commit.
 controlli_attesi = ["test", "Separazione dei riferimenti", "Puntatore del sottomodulo"]
@@ -46,6 +51,43 @@ ramo_principale = "main"
 [repository."Matleyx78/solid-space-prova"]
 controlli_attesi = ["test"]
 preverifica = "python3 -m unittest discover -s tests -t ."
+ramo_principale = "main"
+
+# The pilot (docs/MACCHINA.md, «Preparare il pilota»). Nothing arrives from
+# there until its variable MOTORE_CATENA is `locale`.
+[repository."Matleyx78/tecnigrafo"]
+# The jobs of ci.yml and puntatore.yml. With only documents the build jobs are
+# there as "skipped", which counts as green.
+controlli_attesi = [
+    "Commit addresses",
+    "Cross-platform comparison",
+    "Detect code changes",
+    "Formatting (clang-format 18)",
+    "Fuzzing (io)",
+    "Linux (ASan, UBSan)",
+    "Linux (GCC, Debug, clang-tidy)",
+    "Linux (GCC, Release)",
+    "Reference separation (ADR 0011)",
+    "Scripts (Python)",
+    "Submodule pointer (ADR 0030)",
+    "Verifica",
+    "Windows (MSVC, Release)",
+    "macOS (Apple Clang, Release)",
+]
+# The merge command: red on the commit after a refusal.
+controlli_ignorati = ["unisci"]
+# The owner reviews the references.
+senza_revisione = ["riferimenti"]
+preverifica = "scripts/controlla.sh --tidy"
+ramo_principale = "main"
+smistamento = true
+caso_diretto = true
+# RERUNS of scripts/rilancia.py.
+rilanci_senza_macchina = 2
+
+[repository."Matleyx78/tecnigrafo".sottomodulo]
+repository = "Matleyx78/solid-space"
+riga = "Sottomodulo di solid-space"
 ramo_principale = "main"
 
 [limiti]

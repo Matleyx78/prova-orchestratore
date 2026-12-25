@@ -178,16 +178,22 @@ def esegui(amb: Ambiente, ev: dict) -> str:
         if ruolo in RUOLI_CON_PUNTATORE and agente == ch.esecutore:
             motivi = puntatore.attese(amb.gh, rcfg, repo, ch.testo)
             if motivi:
-                return _aspetta_puntatore(amb, ev, ch, job_id, tentativo, prec, motivi)
+                _in_coda(amb, ev, ch, job_id, tentativo, prec, "il puntatore del sottomodulo",
+                         "aspetta il puntatore", motivi)
+                return f"{job_id}: aspetta il puntatore ({'; '.join(motivi)})"
 
         ora = amb.ora()
-        if amb.stato.sospeso_fino(agente, ora) or amb.stato.credenziale_bloccata(agente):
-            amb.stato.metti_in_attesa(ev, f"{agente} sospeso")
+        fino, bloccata = amb.stato.sospeso_fino(agente, ora), amb.stato.credenziale_bloccata(agente)
+        if fino or bloccata:
+            righe = [f"accesso di {agente} da rifare sulla VM (docs/MACCHINA.md, «Accessi»)"] if bloccata else []
+            if fino:
+                righe.append(f"quota di {agente} finita: ripresa prevista dopo {fino.isoformat(timespec='minutes')}")
+            _in_coda(amb, ev, ch, job_id, tentativo, prec, f"{agente} sospeso", f"{agente} è sospeso", righe)
             return f"{job_id}: {agente} sospeso, in attesa"
         catene_dir = pathlib.Path(amb.cfg["percorsi"]["catene"])
         if (amb.spazio_libero_gb(catene_dir) < float(amb.cfg["limiti"]["spazio_minimo_gb"])
                 or guasti.acceso("disco-pieno")):
-            amb.stato.metti_in_attesa(ev, "spazio su disco")
+            _in_coda(amb, ev, ch, job_id, tentativo, prec, "spazio su disco", "poco spazio su disco", [])
             amb.notifica("Disco quasi pieno", f"{catene_dir}: il lavoro {job_id} aspetta")
             return f"{job_id}: spazio insufficiente, in attesa"
 
@@ -209,17 +215,7 @@ def esegui(amb: Ambiente, ev: dict) -> str:
         if ruolo in RUOLI_SU_PR and (not pr or pr["number"] != ev["pr"]):
             pr = amb.gh.call("GET", f"/repos/{repo}/pulls/{ev['pr']}")
         sha_inizio = pr["head"]["sha"] if pr else None
-        # After crashed runs, a new commit counts from the start of the first
-        # of them: a run that died after the agent may have published already
-        # (G2, F2). Only the check "nothing new" uses it.
-        sha_base = sha_inizio
-        if crashes and not opz.get("riavvio"):
-            sha_base = [m for m in ch.marcatori if m.id == job_id][-crashes].sha
-        elif prec is not None and prec.stato == "in-coda" and not opz.get("riavvio"):
-            # Quota, credential, disk: the suspended attempt may have published
-            # before it stopped; a quota that ends right after the push leaves
-            # nothing to add (G15, F3).
-            sha_base = prec.sha
+        sha_base = _sha_di_partenza(ch.marcatori, job_id, sha_inizio)
         posto = pr["number"] if pr else issue
         marker = protocollo.Marcatore(
             id=job_id, catena=f"{repo}#{issue}", pr=pr["number"] if pr else None, ruolo=ruolo,
@@ -269,9 +265,9 @@ def esegui(amb: Ambiente, ev: dict) -> str:
         return _dopo(amb, ev, ch, marker, prec, scelta, lettura, sha_inizio, ora, sha_base)
 
 
-def _aspetta_puntatore(amb: Ambiente, ev: dict, ch: catena_mod.Catena, job_id: str,
-                       tentativo: int, prec: Optional[protocollo.Marcatore], motivi: list[str]) -> str:
-    """Queue a job that waits for the submodule pointer (G19). No attempt is used.
+def _in_coda(amb: Ambiente, ev: dict, ch: catena_mod.Catena, job_id: str, tentativo: int,
+             prec: Optional[protocollo.Marcatore], attesa: str, titolo: str, righe: list[str]) -> None:
+    """Queue a job that cannot start now, and say so on GitHub. No attempt is used.
 
     One entry in the queue and one comment per job, however many events ask
     for it: avvia.sh, liberati.yml and `/riavvia` send different reasons. The
@@ -283,16 +279,13 @@ def _aspetta_puntatore(amb: Ambiente, ev: dict, ch: catena_mod.Catena, job_id: s
     if not any(e["evento"]["repo"] == ch.repo and id_evento(e["evento"]) == job_id
                for e in amb.stato.in_attesa()):
         opz = {k: v for k, v in (ev.get("opzioni") or {}).items() if k != "riavvio"}
-        amb.stato.metti_in_attesa(dict(ev, opzioni=dict(opz, tentativo=tentativo)),
-                                  "il puntatore del sottomodulo")
+        amb.stato.metti_in_attesa(dict(ev, opzioni=dict(opz, tentativo=tentativo)), attesa)
     marker = protocollo.Marcatore(
         id=job_id, catena=f"{ch.repo}#{ch.issue}", pr=ch.numero_pr, ruolo=ev["ruolo"],
         giro=ev["giro"], agente=ev["agente"], esecutore=ch.esecutore,
         sha=ch.pr["head"]["sha"] if ch.pr else None, stato="in-coda", tentativo=tentativo)
-    scrivi(amb, ch.numero_pr or ch.issue, ch.repo, marker,
-           "aspetta il puntatore, nessun agente avviato",
-           motivi + ["Parte da solo al primo controllo «Salute» dopo che la condizione è soddisfatta."], prec)
-    return f"{job_id}: aspetta il puntatore ({'; '.join(motivi)})"
+    scrivi(amb, ch.numero_pr or ch.issue, ch.repo, marker, f"{titolo}, nessun agente avviato",
+           righe + ["Parte da solo al primo controllo «Salute» dopo che la condizione è soddisfatta."], prec)
 
 
 def _id_dopo_smistamento(issue: int) -> str:
@@ -341,6 +334,22 @@ def riprese(marcatori, job_id: str) -> int:
             break
         count += 1
     return count
+
+
+def _sha_di_partenza(marcatori, job_id: str, sha: Optional[str]) -> Optional[str]:
+    """The head of the pull request before the first attempt of a job that is
+    not finished yet: a new commit counts from there.
+
+    An attempt that crashed (G2, F2), was suspended (G15, F3) or was incomplete
+    may have published everything already, and the next one, also when the owner
+    asked for it, has nothing to add. ``sha`` is the head now.
+    """
+    for m in reversed([m for m in marcatori if m.id == job_id]):
+        if m.stato in ("attesa-ci", "concluso"):
+            break
+        if m.stato in ("avviato", "in-coda"):
+            sha = m.sha
+    return sha
 
 
 class _nessun_blocco:
@@ -531,6 +540,10 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
             # pull request, labels) needs no commit: the same commit goes back
             # to review, through its CI as usual (F3, night 1: #87).
             titolo = f"{ruolo} senza commit nuovo: di nuovo in revisione {head[:7]}, dopo la sua CI"
+        elif stato_agente != "finito":
+            # Half a job never goes to review, even when its CI is green.
+            return _incompleto(amb, ev, ch, marker, prec, scelta, righe,
+                               f"lavoro non finito, con commit già pubblicati (ora {head[:7]})")
         elif esito.get("sha") and esito["sha"] != head:
             righe.append(f"lo SHA dichiarato ({esito['sha'][:7]}) non è l'ultimo della PR ({head[:7]}): vale quello della PR")
         nuovo = marker.con(stato="attesa-ci", pr=ch.numero_pr, sha=head)

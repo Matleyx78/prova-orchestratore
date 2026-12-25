@@ -130,4 +130,4 @@ def commento(titolo: str, righe: list[str], marcatore: str) -> str:
     body = f"**Macchina**: {titolo}"
     if righe:
         body += "\n\n" + "\n".join(f"- {r}" for r in righe)
-    return body + "\n\n" + marcatore
+    return f"{body}\n\n{marcatore}".rstrip()

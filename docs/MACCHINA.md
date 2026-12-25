@@ -323,9 +323,20 @@ solid-space, e questi adattamenti del supervisore:
   `decisione` (un caso sbagliato, il contratto) ci va subito;
 - **caso diretto** (`caso_diretto = true`): se l'analisi della CI rossa ha una
   riga «Caso diretto: …», l'esecutore ha un tentativo in più
-  (`correzioni-ci` numero 4); se la CI resta rossa la catena si ferma.
+  (`correzioni-ci` numero 4); se la CI resta rossa la catena si ferma;
+- **job senza macchina** (`rilanci_senza_macchina = 2`): quando GitHub annulla
+  un job perché non trova una macchina (macOS), lo rilancia `rilancia.yml` di
+  Tecnigrafo, al massimo due volte, e il supervisore aspetta. Finiti i
+  tentativi, o se dopo 30 minuti il rilancio non è partito, la catena prende
+  `ferma` con il motivo: nella pagina della CI premi «Re-run failed jobs», poi
+  scrivi `/riavvia`. Nessun agente corregge un errore che non è nel codice;
+- **lavoro non finito**: se una sessione pubblica dei commit ma non dichiara
+  «finito», la pull request non va in revisione nemmeno con la CI verde. C'è un
+  secondo tentativo con l'impegno più alto, poi `ferma`. Vale per tutti i
+  repository. Un tentativo che trova già tutto pubblicato può chiudere senza
+  commit nuovi.
 
-Le quattro chiavi si scrivono nella voce del repository in `macchina.toml`. Per
+Le cinque chiavi si scrivono nella voce del repository in `macchina.toml`. Per
 spegnere lo smistamento o il caso diretto senza cambiare il codice:
 `smistamento = false` o `caso_diretto = false` nella stessa voce di
 `/etc/macchina/macchina.toml`. Tornare a un codice **precedente** allo
@@ -343,10 +354,10 @@ I punti da preparare:
 1. **ADR nuovo**, AGENTS.md, `docs/agenti/catena.md` e guida di Tecnigrafo con
    le regole della macchina (D2, D5–D9, D11, D12): una PR in Tecnigrafo,
    unita prima del pilota.
-2. **`macchina.toml`**: la voce `[repository."Matleyx78/tecnigrafo"]` con
-   `controlli_attesi`, `preverifica` e `ramo_principale`, provata su un
-   commit di `main` (la pre-verifica dà lo stesso esito della CI, come la
-   sonda `preverifica`).
+2. **`macchina.toml`**: la voce `[repository."Matleyx78/tecnigrafo"]`. Se in
+   `ci.yml` cambia il nome di un job, va cambiato anche in `controlli_attesi`:
+   finché manca, la catena resta in attesa della CI. La pre-verifica si prova
+   con le sonde `compila-*` («Compilare Tecnigrafo sulla macchina»).
 3. **Workflow in Tecnigrafo**: `ci-finita.yml`, `decisione.yml`, `riavvia.yml`
    e i produttori di lavoro (`passa.sh`, `avvia.sh`, «Dopo il merge», la
    sentinella, `claude.yml`) che leggono `MOTORE_CATENA`; segreti
@@ -410,6 +421,13 @@ lo prova nella CI. I registri delle sessioni passano da un filtro che oscura i
 token noti (quello del lavoro e le forme di GitHub, Anthropic, OpenAI e i JWT):
 è una difesa in più, non una garanzia, se un agente stampa un segreto in un
 formato diverso.
+
+## Un lavoro che non può partire
+
+Se l'agente è sospeso (quota finita, accesso da rifare) o il disco è quasi
+pieno, la macchina non avvia niente: scrive **un** commento «nessun agente
+avviato» con il motivo, mette il lavoro in coda e «Salute» lo rimanda quando si
+può. Non serve `/riavvia`; per l'accesso serve `accessi codex|claude`.
 
 ## Riavviare una catena ferma
 
@@ -540,11 +558,13 @@ Le sonde complete sono girate con le CLI vere, prima di questa correzione:
   profilo AppArmor solo per quel `bwrap` (`/etc/apparmor.d/macchina-codex-bwrap`);
   la sonda `sistema` dice se è caricato;
 - **ripresa di Claude per identificativo**: non funziona sulla macchina, perché
-  la home di lavoro (`/home/agente-claude/lavoro`, con `.claude/projects`) è
-  nuova a ogni lavoro. Non blocca niente: la macchina avvia sempre una
-  sessione nuova. Se nel pilota la misura «ripresa contro avvio nuovo» la
-  rende conveniente, bisognerà conservare le sessioni di Claude fra un lavoro
-  e l'altro (per Codex stanno già in `CODEX_HOME`);
+  la home di lavoro (con `.claude/projects`) è nuova a ogni lavoro: ora
+  `/home/agente-claude/lavori/<casuale>`, una per lavoro, tolta da systemd alla
+  fine («Salute» toglie quelle rimaste dopo una caduta della VM). Non blocca
+  niente: la macchina avvia sempre una sessione nuova. Se nel pilota la misura
+  «ripresa contro avvio nuovo» la rende conveniente, bisognerà conservare le
+  sessioni di Claude fra un lavoro e l'altro (per Codex stanno già in
+  `CODEX_HOME`);
 - **init di Claude con impostazioni rotte**: l'init non lo segnala (modello e
   modalità dei permessi arrivano dalla riga di comando, le impostazioni rotte
   vengono ignorate in silenzio), quindi non ci si può contare per scoprirle;

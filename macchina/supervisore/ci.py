@@ -14,13 +14,17 @@ GitHub, with verde.valuta.
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import re
+from typing import Optional
 
-from . import catena as catena_mod, guasti, verde
+from . import catena as catena_mod, guasti, testi, verde
 from .github import ErroreGitHub
 from .lavoro import Ambiente, evento, scrivi
 
 RILANCIO = re.compile(r"<!-- macchina: rilancio-ci sha=([0-9a-f]{7,40}) -->")
+# Minutes for the workflow of the repository to run the jobs again.
+ATTESA_RILANCIO = 30
 
 
 def _pr_del_commit(amb: Ambiente, repo: str, sha: str) -> list[int]:
@@ -29,6 +33,45 @@ def _pr_del_commit(amb: Ambiente, repo: str, sha: str) -> list[int]:
     except ErroreGitHub:
         return []
     return [p["number"] for p in prs if p.get("state") == "open"]
+
+
+def _senza_macchina(amb: Ambiente, repo: str, number: int, sha: str, res: verde.Esito,
+                    rilanci: int) -> Optional[str]:
+    """The outcome when every red job was cancelled before it got a machine of
+    GitHub; None when any job really ran.
+
+    The repository runs these jobs again by itself, ``rilanci`` times (in
+    Tecnigrafo rilancia.yml): wait for it, then stop for the owner. The wait
+    for the CI stays the last transition of the chain, so `/riavvia` looks at
+    the CI again, and no agent works on a failure that is not in the code.
+
+    The list of the jobs has the machine of each one. The message («not
+    acquired») is in the annotations, that the token of the machine cannot read.
+    """
+    jobs = [j for run_id in res.run_ids
+            for j in amb.gh.pages(f"/repos/{repo}/actions/runs/{run_id}/jobs")]
+    red = [j for j in jobs if j["name"] in res.rossi]
+    if {j["name"] for j in red} != set(res.rossi):
+        return None
+    if any(j["status"] != "completed" for j in red):
+        # Started again after the checks were read.
+        return f"#{number}: CI ripartita"
+    if any(j["conclusion"] != "cancelled" or j.get("runner_name") for j in red):
+        return None
+    tentativo = min(j["run_attempt"] for j in red)
+    fine = max(dt.datetime.fromisoformat(j["completed_at"].replace("Z", "+00:00"))
+               for j in jobs if j["completed_at"])
+    if tentativo <= rilanci and amb.ora() - fine <= dt.timedelta(minutes=ATTESA_RILANCIO):
+        return f"#{number}: job senza macchina, aspetto il rilancio del repository (tentativo {tentativo})"
+    motivo = f"GitHub non ha trovato una macchina per {', '.join(res.rossi)}"
+    amb.gh.commenta(repo, number, testi.commento(f"fermo: {motivo}", [
+        f"commit {sha[:7]}, tentativo {tentativo} della CI: non è un errore del codice",
+        *(f"https://github.com/{repo}/actions/runs/{i}" for i in res.run_ids),
+        "Tocca al responsabile: nella pagina della CI premi «Re-run failed jobs», poi scrivi `/riavvia` "
+        "nella issue. La catena riprende da qui quando la CI finisce."], ""))
+    amb.gh.aggiungi_etichetta(repo, number, "ferma")
+    amb.notifica("Catena ferma", f"{repo}#{number}: {motivo}")
+    return f"#{number}: fermo, job senza macchina"
 
 
 def gestisci(amb: Ambiente, ev: dict, bloccato: bool = False) -> list[str]:
@@ -68,6 +111,9 @@ def _una(amb: Ambiente, repo: str, issue: int, number: int, sha: str, rcfg: dict
         scrivi(amb, number, repo, waiting.con(stato="concluso"),
                f"CI di {sha[:7]}: il lavoro successivo era già partito", [], waiting)
         return f"#{number}: lavoro successivo già partito"
+    if "ferma" in ch.etichette | ch.etichette_pr:
+        # The next job would be refused, and the wait closed for nothing.
+        return f"#{number}: la catena ha `ferma`, tocca al responsabile"
 
     runs = list(amb.gh.pages(f"/repos/{repo}/commits/{sha}/check-runs"))
     res = verde.valuta(sha, runs, rcfg["controlli_attesi"], ev.get("annotazioni") or [],
@@ -99,6 +145,11 @@ def _una(amb: Ambiente, repo: str, issue: int, number: int, sha: str, rcfg: dict
         return f"#{number}: verde, revisione {nxt_giro}"
 
     # Red.
+    rilanci = rcfg.get("rilanci_senza_macchina")
+    if rilanci is not None and res.infrastruttura and res.run_ids:
+        out = _senza_macchina(amb, repo, number, sha, res, int(rilanci))
+        if out:
+            return out
     already = any(sha in RILANCIO.findall(c.get("body") or "") for c in ch.commenti_pr)
     if res.infrastruttura and not already and res.run_ids:
         for run_id in res.run_ids:

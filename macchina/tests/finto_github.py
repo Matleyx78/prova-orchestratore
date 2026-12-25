@@ -16,6 +16,7 @@ class FintoGitHub:
         self.issues: dict[tuple[str, int], dict] = {}
         self.comments: dict[tuple[str, int], list] = {}
         self.checks: dict[tuple[str, str], list] = {}
+        self.jobs: dict[int, list] = {}  # run id -> jobs of its latest attempt
         self.eventi: list[tuple[str, str, dict]] = []
         self.rilanci: list[int] = []
         self.richieste = 0
@@ -141,6 +142,9 @@ class FintoGitHub:
         m = re.match(r"/repos/([^/]+/[^/]+)/commits/([0-9a-f]+)/check-runs$", path)
         if m:
             return iter(list(self.checks.get((m.group(1), m.group(2)), [])))
+        m = re.match(r"/repos/[^/]+/[^/]+/actions/runs/(\d+)/jobs$", path)
+        if m:
+            return iter(list(self.jobs[int(m.group(1))]))
         m = re.match(r"/repos/([^/]+/[^/]+)/pulls\?state=(open|closed)(&sort=updated&direction=desc)?$", path)
         if m:
             return iter([i for (r, _), i in self.issues.items() if r == m.group(1) and "head" in i

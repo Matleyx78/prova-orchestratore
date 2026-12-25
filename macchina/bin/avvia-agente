@@ -59,10 +59,13 @@ jobs=$(( ${cpu%\%} / 100 ))
 [ "$jobs" -ge 1 ] || jobs=1
 
 # A fresh home for every job: nothing (crontab, .bashrc, aliases, git hooks)
-# passes from one job to the next (4.13).
-work_home="/home/$user/lavoro"
-rm -rf --one-file-system "$work_home"
-install -d -o "$user" -g "$user" -m 700 "$work_home"
+# passes from one job to the next (4.13). Each job has its own, because two
+# sessions of Claude run at the same time. The user makes it, not root: the
+# folder is the user's, and root must not follow a link put there. systemd
+# removes it when the job ends, whatever way it ends (ExecStopPost).
+# shellcheck disable=SC2016
+work_home="$(runuser -u "$user" -- sh -c 'mkdir -p "$1" && mktemp -d "$1/XXXXXXXX"' _ \
+  "/home/$user/lavori" < /dev/null)"
 
 # OOMPolicy=continue: when the memory runs out the kernel kills one process
 # (a compiler, the linker) and the session goes on; with the default, systemd
@@ -72,6 +75,7 @@ exec systemd-run --quiet --pipe --wait --collect \
   --working-directory="/srv/catene/$agent" \
   -p CPUQuota="$cpu" -p MemoryMax="$mem" -p RuntimeMaxSec="$secs" \
   -p OOMPolicy=continue \
+  -p ExecStopPost="-/usr/bin/rm -rf --one-file-system $work_home" \
   -p KillMode=control-group -p NoNewPrivileges=yes -p PrivateTmp=yes \
   -p ProtectSystem=strict \
   -p ReadWritePaths="/srv/catene/$agent -/srv/catene/ccache /home/$user $state" \

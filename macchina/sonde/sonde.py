@@ -271,7 +271,7 @@ def credenziale_assente() -> None:
            "impegno": "medium", "sessione": str(uuid.uuid4()), "ripresa": None}
     res = subprocess.run(
         ["systemd-run", "--quiet", "--pipe", "--wait", "--collect", "--uid=agente-codex",
-         "--working-directory=/srv/catene/codex", "-E", "HOME=/home/agente-codex/lavoro",
+         "--working-directory=/srv/catene/codex", "-E", "HOME=/home/agente-codex/lavori/sonda",
          "-E", f"CODEX_HOME={tmp}", "-E", "PATH=/usr/local/bin:/usr/bin:/bin",
          "/usr/bin/python3", "-I", str(CODICE / "supervisore" / "dentro.py"), "codex"],
         input="\n" + json.dumps(job) + "\n", capture_output=True, text=True, timeout=600)
