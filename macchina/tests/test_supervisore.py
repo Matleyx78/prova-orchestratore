@@ -563,6 +563,7 @@ class CatenaTest(Base):
 
         def senza_registro(let, lav):
             let.impegni_registro = set()
+            let.esito = {"stato": "finito"}
             sha = next(shas)
             if (REPO, 20) in self.gh.issues:
                 self.gh.push(REPO, 20, sha)
@@ -679,7 +680,7 @@ class CatenaTest(Base):
         # the queue only goes back in it (one job and one notification more).
         spazio = [5.0]
         self.amb.spazio_libero_gb = lambda p: spazio[0]
-        ev = lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex")
+        ev = lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex", tentativo=1)
         self.assertIn("spazio insufficiente", lavoro.esegui(self.amb, ev))
         rep = salute.controlla(self.amb, cred=None)
         self.assertEqual(self.eventi(), [])
@@ -698,7 +699,7 @@ class CatenaTest(Base):
         # come before the measure, or the queue would wait for the owner.
         spazio = [5.0]
         self.amb.spazio_libero_gb = lambda p: spazio[0]
-        ev = lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex")
+        ev = lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex", tentativo=1)
         lavoro.esegui(self.amb, ev)
 
         def pulizia(agent: str) -> tuple[int, str]:

@@ -30,7 +30,8 @@ jobs:
           COMMENTO: ${{ github.event.comment.id }}
           BODY: ${{ github.event.comment.body }}
         run: |
-          case "$BODY" in
+          # startsWith above ignores the case.
+          case "${BODY,,}" in
             @claude*) agente=claude ;;
             *) agente=codex ;;
           esac

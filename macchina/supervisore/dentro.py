@@ -4,7 +4,8 @@
 stdin: first line the GitHub token for this job, second line the job (JSON,
 see agenti.Lavoro.descrizione). stdout: the CLI's JSON events, plus events of
 type "macchina.*" written here (version, session log, memory, exit code, errors).
-With --pulizia (avvia-agente, called by «Salute»): remove old build folders.
+With --pulizia (avvia-agente, called by «Salute»): remove old build folders
+and the homes left by jobs that could not remove them.
 
 Standard library only: it runs as the agent user, with the code of the
 machine read-only in /srv/macchina/codice.
@@ -152,6 +153,19 @@ def pulisci(agent: str, adesso: float) -> list[str]:
     return tolte
 
 
+def togli_home(base: pathlib.Path, adesso: float) -> None:
+    """Remove the homes of the jobs that ended without removing theirs.
+
+    avvia-agente makes one per job in ``base`` and systemd removes it when the
+    job ends, unless the VM went down. After ORE_BUILD hours none is in use.
+    """
+    if not base.is_dir():
+        return
+    for home in base.iterdir():
+        if not home.is_symlink() and adesso - home.stat().st_mtime >= ORE_BUILD * 3600:
+            shutil.rmtree(home, ignore_errors=True)
+
+
 def risorse(radice: pathlib.Path = pathlib.Path("/sys/fs/cgroup"),
             gruppo: pathlib.Path = pathlib.Path("/proc/self/cgroup")) -> dict:
     """Memory peak of this job (page cache included) and processes killed for memory."""
@@ -248,11 +262,13 @@ def main() -> int:
     agent = sys.argv[1] if len(sys.argv) > 1 else ""
     if agent not in ("claude", "codex"):
         fail("agente sconosciuto")
-    if pwd.getpwuid(os.getuid()).pw_name != f"agente-{agent}":
+    utente = pwd.getpwuid(os.getuid())
+    if utente.pw_name != f"agente-{agent}":
         fail("utente sbagliato per questo agente")
     if sys.argv[2:] == ["--pulizia"]:
         for nome in pulisci(agent, time.time()):
             print(nome)
+        togli_home(pathlib.Path(utente.pw_dir) / "lavori", time.time())
         return 0
     token = sys.stdin.readline().strip()
     try:
