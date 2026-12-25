@@ -46,6 +46,10 @@ if [ "$motore" = locale ]; then
   if grep -qx decisione <<<"$labels"; then
     ruolo=ripresa
     opzioni="{\"id\": \"$issue-ripresa-$(date -u +%s)\"}"
+  elif [ -n "${DOPO_PR:-}" ]; then
+    # Started by a merge: a package that stopped for a correction of the
+    # specs starts again, once per merged pull request.
+    opzioni="{\"dopo\": $DOPO_PR}"
   fi
   if [ "${RIAVVIO:-}" = 1 ]; then
     opzioni="$(jq -c '. + {riavvio: 1}' <<<"$opzioni")"

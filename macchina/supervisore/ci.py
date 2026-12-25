@@ -38,13 +38,17 @@ def gestisci(amb: Ambiente, ev: dict, bloccato: bool = False) -> list[str]:
     out = []
     for number in prs:
         pr = amb.gh.call("GET", f"/repos/{repo}/pulls/{number}")
-        issue = catena_mod.issue_della_pr(pr)
-        if issue is None or pr["head"]["sha"] != sha:
-            out.append(f"#{number}: commit non più in testa o PR senza Closes, ignorato")
+        issues = catena_mod.issue_della_pr(pr)
+        if bloccato:
+            # Called at the end of a job: the lock is the one of its chain only.
+            issues = [n for n in issues if n == ev["issue"]]
+        if not issues or pr["head"]["sha"] != sha:
+            out.append(f"#{number}: commit non più in testa o PR senza issue, ignorato")
             continue
-        lock = contextlib.nullcontext(True) if bloccato else amb.stato.blocco(f"catena-{repo}-{issue}")
-        with lock:
-            out.append(_una(amb, repo, issue, number, sha, rcfg, ev))
+        for issue in issues:
+            lock = contextlib.nullcontext(True) if bloccato else amb.stato.blocco(f"catena-{repo}-{issue}")
+            with lock:
+                out.append(_una(amb, repo, issue, number, sha, rcfg, ev))
     return out
 
 
@@ -72,9 +76,11 @@ def _una(amb: Ambiente, repo: str, issue: int, number: int, sha: str, rcfg: dict
         return f"#{number}: CI {res.stato} ({', '.join(res.mancanti) or 'in corso'})"
 
     giri = ch.giri_fatti()
-    if res.stato == "verde" and ch.etichette & set(rcfg.get("senza_revisione") or []):
+    if (res.stato == "verde" and not ch.correzione
+            and ch.etichette & set(rcfg.get("senza_revisione") or [])):
         # The owner reviews these, not the other agent (in Tecnigrafo the
-        # references: docs/agenti/catena.md, "Fine del lavoro").
+        # references: docs/agenti/catena.md, "Fine del lavoro"). A correction
+        # of the specs is always reviewed.
         if ch.in_decisione() or "ferma" in ch.etichette | ch.etichette_pr:
             return f"#{number}: verde, ma la catena aspetta il responsabile"
         amb.gh.aggiungi_etichetta(repo, number, "pronta")

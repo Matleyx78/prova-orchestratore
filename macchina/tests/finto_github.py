@@ -40,7 +40,7 @@ class FintoGitHub:
     def nuova_pr(self, repo: str, n: int, issue: int, sha: str, ref: str = "ramo") -> dict:
         item = {"number": n, "title": f"PR {n}", "labels": [], "state": "open",
                 "body": f"Closes #{issue}", "head": {"sha": sha, "ref": ref},
-                "pull_request": {}, "updated_at": self.now(), "mergeable_state": "clean"}
+                "pull_request": {}, "base": {"ref": "main"}, "created_at": self.now(), "updated_at": self.now(), "mergeable_state": "clean"}
         self.issues[(repo, n)] = item
         return item
 
@@ -141,9 +141,10 @@ class FintoGitHub:
         m = re.match(r"/repos/([^/]+/[^/]+)/commits/([0-9a-f]+)/check-runs$", path)
         if m:
             return iter(list(self.checks.get((m.group(1), m.group(2)), [])))
-        m = re.match(r"/repos/([^/]+/[^/]+)/pulls\?state=open", path)
+        m = re.match(r"/repos/([^/]+/[^/]+)/pulls\?state=(open|closed)(&sort=updated&direction=desc)?$", path)
         if m:
-            return iter([i for (r, _), i in self.issues.items() if r == m.group(1) and "head" in i])
+            return iter([i for (r, _), i in self.issues.items() if r == m.group(1) and "head" in i
+                         and i["state"] == m.group(2)])
         m = re.match(r"/repos/([^/]+/[^/]+)/issues\?state=open", path)
         if m:
             return iter([i for (r, _), i in self.issues.items() if r == m.group(1)])

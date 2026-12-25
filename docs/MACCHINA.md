@@ -299,8 +299,20 @@ solid-space, e questi adattamenti del supervisore:
 - la fascia di un'esecuzione è quella della riga «Impegno» della issue, se c'è,
   altrimenti quella dell'etichetta; i riferimenti usano la loro riga di
   `modelli.toml`;
-- da fare: pull request senza `Closes` e revisioni delle interfacce; smistamento
-  delle [decisione].
+- una pull request senza `Closes` con la riga `Avvia dopo il merge: #N` è una
+  **correzione delle schede**: appartiene alla catena che l'ha scritta (quella
+  con un marcatore nei suoi commenti), si rivede sempre, e al merge il pacchetto
+  riparte. «Dopo il merge» passa il numero della pull request unita (`DOPO_PR`
+  in `avvia.sh`, opzione `dopo` dell'evento): la nuova esecuzione ha
+  l'identificativo `N-esecuzione-dopo-<PR>`, quindi parte una volta sola per
+  ogni merge, e non parte se la catena sta già lavorando;
+- una **revisione delle interfacce** finisce con `pronta` sulla issue e senza
+  pull request: la catena si chiude lì e il riepilogo la mette fra le «Pronte
+  da unire», con la nota che c'è un verbale da leggere;
+- se la descrizione chiede un verbale («Revisione della correzione: da fare»,
+  «Revisione del contratto: da fare»), il revisore lo scrive nella forma che
+  `unisci.py` riconosce;
+- da fare: smistamento delle [decisione].
 
 Le due chiavi si scrivono nella voce del repository in `macchina.toml`.
 

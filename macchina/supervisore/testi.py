@@ -21,7 +21,7 @@ COMPITI = {
     "esecuzione": (
         "Realizza la issue #{issue} di {repo}, o riprendila da dove si era fermata. Apri tu la pull "
         "request con gh pr create, con `Closes #{issue}`. Se serve una decisione, fermati come dice "
-        "AGENTS.md («Fermarsi per una decisione») ed esito «decisione»."
+        "AGENTS.md («Fermarsi per una decisione») ed esito «decisione». {motivo}"
     ),
     "ripresa": (
         "Riprendi la issue #{issue} di {repo} dopo la decisione del responsabile, come dice AGENTS.md "
@@ -31,7 +31,7 @@ COMPITI = {
         "Sei il revisore della pull request #{pr} di {repo} (issue #{issue}). Rivedi la pull request "
         "come dice AGENTS.md in «Revisione (revisore)», giro {giro}: un solo commento «Revisione di "
         "{agente}» con «Giro di revisione: {giro}». Nell'esito conta le segnalazioni per classe. "
-        "Non fare commit."
+        "Non fare commit.{verbale}"
     ),
     "correzioni": (
         "Sei l'esecutore della pull request #{pr} di {repo} (issue #{issue}). Correggi le "
@@ -51,7 +51,19 @@ COMPITI = {
 }
 
 
-def prompt(ruolo: str, **campi) -> str:
+# Header of the description → report that its merge asks for (scripts/unisci.py
+# of Tecnigrafo and solid-space look for the words at the start of a line).
+VERBALI = {
+    "Revisione della correzione: da fare": "Verbale della revisione della correzione",
+    "Revisione del contratto: da fare": "Verbale della revisione del contratto",
+}
+
+
+def prompt(ruolo: str, descrizione: str = "", **campi) -> str:
+    campi["verbale"] = "".join(
+        f" La descrizione dice «{testa}»: nello stesso commento scrivi anche, su una riga a sé che "
+        f"comincia proprio così, senza #, «{verbale}»."
+        for testa, verbale in VERBALI.items() if testa in descrizione)
     campi.setdefault("motivo", "")
     campi.setdefault("massimo", 3)
     return COMPITI[ruolo].format(**campi) + "\n\n" + COMUNE.format(**campi)

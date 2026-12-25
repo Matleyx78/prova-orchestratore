@@ -23,17 +23,16 @@ from __future__ import annotations
 import json
 import os
 import pathlib
-import re
 import sys
 import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "macchina"))
-from supervisore import protocollo  # noqa: E402
+from supervisore import catena, protocollo  # noqa: E402
 
 API = "https://api.github.com"
 OWNER = "Matleyx78"
-CLOSES = re.compile(r"(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
+CLOSES = catena.CLOSES
 
 
 def call(method, path, token, body=None):
@@ -101,16 +100,26 @@ def main() -> int:
     item = call("GET", f"/repos/{repo}/issues/{number}", token)
     issue, pr = number, None
     if "pull_request" in item:
-        found = CLOSES.findall(item.get("body") or "")
+        found = catena.issue_della_pr(item)
+        if len(found) > 1 or not CLOSES.search(item.get("body") or ""):
+            # A correction of the specs: the chain that wrote it left a marker.
+            chains = {m.catena for m in protocollo.dai_commenti(
+                pages(f"/repos/{repo}/issues/{number}/comments", token), OWNER)}
+            found = [n for n in found if f"{repo}#{n}" in chains]
         if not found:
             call("POST", f"/repos/{repo}/issues/{number}/comments", token,
-                 {"body": "`/riavvia`: questa pull request non chiude nessuna issue (`Closes #N`)."})
+                 {"body": "`/riavvia`: questa pull request non chiude nessuna issue (`Closes #N`) e "
+                         "non è una correzione scritta da una catena della macchina."})
             return 0
-        issue, pr = int(found[0]), number
+        issue, pr = found[0], number
         item = call("GET", f"/repos/{repo}/issues/{issue}", token)
     else:
         for p in pages(f"/repos/{repo}/pulls?state=open", token):
-            if any(int(n) == issue for n in CLOSES.findall(p.get("body") or "")):
+            mine = any(int(n) == issue for n in CLOSES.findall(p.get("body") or ""))
+            if not mine and catena.corregge(p, issue):
+                mine = any(m.catena == f"{repo}#{issue}" for m in protocollo.dai_commenti(
+                    pages(f"/repos/{repo}/issues/{p['number']}/comments", token), OWNER))
+            if mine:
                 pr = p["number"] if pr is None or p["number"] > pr else pr
     labels = {l["name"] for l in item.get("labels", [])}
     comments = pages(f"/repos/{repo}/issues/{issue}/comments", token)
