@@ -3,8 +3,9 @@
   "disableAllHooks": true,
   "includeCoAuthoredBy": false,
   "env": {
-    "BASH_DEFAULT_TIMEOUT_MS": "1800000",
+    "BASH_DEFAULT_TIMEOUT_MS": "3600000",
     "BASH_MAX_TIMEOUT_MS": "5400000",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "DISABLE_AUTOUPDATER": "1",
     "DISABLE_TELEMETRY": "1"
   },

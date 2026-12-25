@@ -34,5 +34,37 @@ class OsservatoriTest(unittest.TestCase):
         self.assertIn("/etc/macchina/github-supervisore", sonde.OSSERVATORI_NO)
 
 
+class CompilaTest(unittest.TestCase):
+    VERDE = "...\n100% tests passed, 0 tests failed out of 3034\n\nTotal Test time (real) = 206.63 sec\n"
+    ROSSO = "...\n99% tests passed, 1 tests failed out of 3034\n"
+
+    def test_ctest(self) -> None:
+        self.assertEqual(sonde.test_passati(self.VERDE), 3034)
+        self.assertEqual(sonde.test_passati(self.ROSSO), 0)
+        self.assertEqual(sonde.test_passati(""), 0)
+
+    def test_giudizio(self) -> None:
+        verdi = {"test": self.VERDE, "verifica": self.VERDE}
+        self.assertEqual(sonde.giudica_compila(verdi, 520, 0, 0), [])
+        for registri, usati, uccisi, uscita, atteso in (
+                ({"test": self.ROSSO, "verifica": self.VERDE}, 520, 0, 0, "test: "),
+                ({"test": self.VERDE}, 520, 0, 0, "verifica: "),
+                (verdi, 0, 0, 0, "ccache"),
+                (verdi, 520, 2, 0, "2 processi"),
+                (verdi, 520, None, 0, "memoria"),
+                (verdi, 520, 0, 1, "uscita 1")):
+            with self.subTest(atteso=atteso):
+                got = sonde.giudica_compila(registri, usati, uccisi, uscita)
+                self.assertEqual(len(got), 1)
+                self.assertTrue(got[0].startswith(atteso), got)
+
+    def test_solo_a_nome(self) -> None:
+        """The long probes never run with the others."""
+        tutte = (_PATH.parent / "tutte.sh").read_text(encoding="utf-8")
+        for nome in sonde.SOLO_A_NOME:
+            self.assertIn(nome, sonde.PROBES)
+            self.assertNotIn(nome, tutte)
+
+
 if __name__ == "__main__":
     unittest.main()

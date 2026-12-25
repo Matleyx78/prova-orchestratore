@@ -106,6 +106,8 @@ class Lettura:
     token_ingresso: int = 0
     token_uscita: int = 0
     eventi: int = 0
+    memoria_mb: Optional[int] = None  # peak of the job, page cache included
+    uccisi_memoria: Optional[int] = None  # processes killed by the kernel
 
     # Model and effort really used, read from the session (P3).
 
@@ -179,6 +181,9 @@ class Lettura:
             self.impegni_registro.update(e for e in ev.get("impegni", []) if e)
             if ev.get("sessione"):
                 self.sessione = ev["sessione"]
+        elif kind == "macchina.risorse":
+            self.memoria_mb = ev.get("memoria_mb")
+            self.uccisi_memoria = ev.get("uccisi_memoria")
         elif kind == "macchina.uscita":
             self.uscita = ev.get("codice")
         elif kind == "macchina.errore":

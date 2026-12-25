@@ -13,8 +13,9 @@
 #   ./installa --solo-codice            only copy the code of the machine (and
 #                                       reapply the read-only access of the
 #                                       osservatori group, the AppArmor
-#                                       profile of the Codex sandbox and the
-#                                       timers of salute and riepilogo)
+#                                       profile of the Codex sandbox, the
+#                                       timers of salute and riepilogo and
+#                                       the profiles of Codex)
 #   ./installa --senza-rete-chiusa      skip the outbound filter (only if the
 #                                       Proxmox firewall already does it)
 set -euo pipefail
@@ -326,6 +327,10 @@ EOF
 codex_profiles() {
   say "profili di Codex (modello da -m, impegno e sandbox dal profilo)"
   local home=/var/lib/agente-codex/codex e
+  if [ ! -d "$home" ]; then
+    echo "cartella di Codex non ancora creata: lancia installa intero" >&2
+    return 0
+  fi
   if [ ! -e "$home/config.toml" ]; then
     cat > "$home/config.toml" <<'EOF'
 # Codex on the machine: no update checks, no project trust by default.
@@ -341,6 +346,8 @@ sandbox_mode = "workspace-write"
 
 [sandbox_workspace_write]
 network_access = true
+# The compiler cache is outside the clone: read-only, every build would fail.
+writable_roots = ["/srv/catene/ccache"]
 EOF
   done
   chown -R agente-codex:agente-codex "$home"
@@ -450,7 +457,7 @@ main() {
   exec > >(tee -a "$LOG") 2>&1
   echo "installa, $(date -u +%FT%TZ)"
   case "${1:-}" in
-    --solo-codice) code; osservatori; apparmor_codex; sudoers; timers; final_check; return ;;
+    --solo-codice) code; osservatori; apparmor_codex; sudoers; timers; codex_profiles; final_check; return ;;
     --runner) check_system; runner "${2:?url}" "${3:?token}" "${4:-}"; return ;;
   esac
   check_system

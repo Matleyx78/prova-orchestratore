@@ -464,6 +464,39 @@ GITHUB_REPOSITORY=Matleyx78/solid-space-prova scripts/avvia.sh <issue> "Motivo."
 La sentinella gira solo qui: nell'altro repository una catena interrotta la
 ritrova «Salute».
 
+## Compilare Tecnigrafo sulla macchina
+
+Misure del 25/12/2026, con i limiti di un lavoro (4 CPU, 8 GB),
+`scripts/controlla.sh --tidy`: circa 30 minuti con la cache vuota, circa 15
+con la cache piena (la compilazione passa da 17 minuti e mezzo a 2).
+
+- **Compilazioni insieme.** `CPUQuota` non cambia il numero di CPU che i
+  programmi vedono: ninja ne vedeva 12, avviava fino a 14 compilatori e finiva
+  gli 8 GB. `avvia-agente` imposta `OMP_NUM_THREADS` (lo legge `nproc`) e
+  `CMAKE_BUILD_PARALLEL_LEVEL` con le CPU concesse in `[limiti]`. `ninja`
+  lanciato a mano, senza `-j`, le ignora.
+- **Memoria finita.** Con `OOMPolicy=continue` cade il compilatore, non la
+  sessione: l'agente vede l'errore e può riprovare. Il registro della sessione
+  finisce con l'evento `macchina.risorse`: picco di memoria (cache dei file
+  compresa) e processi uccisi.
+- **ccache.** La cartella `/srv/catene/ccache` è comune ai due agenti e serve
+  a tutti i cloni. La sandbox di Codex la può scrivere solo perché sta nei
+  `writable_roots` dei suoi profili: senza, ogni compilazione fallirebbe. Per
+  questo anche `installa --solo-codice` riscrive i profili.
+- **Percorsi relativi.** Per riusare la cache fra cloni diversi ccache rende
+  relativi i percorsi: un test che cerca i suoi file con `__FILE__` non li
+  trova. Si usa la cartella dei sorgenti data da CMake.
+- **Spazio.** Una `build/` di Tecnigrafo occupa quasi 4 GB. A ogni giro
+  «Salute» toglie quelle dei cloni senza lavori da 4 ore (`ORE_BUILD` in
+  `dentro.py`, più della durata massima di un lavoro); il clone resta.
+
+La sonda che prova tutto questo in una sessione vera va lanciata per nome, a
+coda vuota (la prima dura circa 40 minuti, la seconda usa la cache):
+
+```sh
+sudo python3 /srv/macchina/codice/sonde/sonde.py compila-codex compila-claude
+```
+
 ## Un lavoro che aspetta il puntatore (G19)
 
 Un pacchetto che dipende dal repository del sottomodulo (`**Dipende da:**

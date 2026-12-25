@@ -86,7 +86,7 @@ def main(argv: list[str]) -> int:
             if not libero:
                 print("un altro controllo «Salute» è in corso")
                 return 0
-            report = salute.controlla(amb)
+            report = salute.controlla(amb, pulizia=salute.togli_build)
         salute.scrivi_rapporto(report, pathlib.Path(amb.cfg["percorsi"]["stato"]))
         _vetrina(amb, "controllo «Salute»", report)
         print(json.dumps(report, indent=1, ensure_ascii=False))

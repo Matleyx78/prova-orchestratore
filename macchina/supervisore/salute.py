@@ -4,7 +4,7 @@
   (lavoro.py counts the restarts and stops after riprese_massime);
 - jobs "attesa-ci" for which no ci-finita arrived: the CI is checked now;
 - waiting jobs (quota, credential, disk, submodule pointer) that can start again;
-- credentials and disk space.
+- credentials and disk space, after removing the build folders of idle clones.
 The result goes to /var/lib/macchina/salute.json for the summaries.
 """
 
@@ -63,6 +63,25 @@ def stato_credenziale(agent: str) -> tuple[int, str]:
         return 1, str(exc)
 
 
+def togli_build(agent: str) -> tuple[int, str]:
+    """The clones that lost an old build folder, one per line (dentro.py, pulisci)."""
+    try:
+        res = subprocess.run(["sudo", "-n", "/srv/macchina/bin/avvia-agente", agent, "--pulizia"],
+                             capture_output=True, text=True, timeout=600)
+        return res.returncode, res.stdout if res.returncode == 0 else res.stdout + res.stderr
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 1, str(exc)
+
+
+def _pulizia(report: dict, comando: Callable[[str], tuple[int, str]]) -> None:
+    for agent in ("claude", "codex"):
+        code, text = comando(agent)
+        if code != 0:
+            report["azioni"].append(f"pulizia delle build di {agent} non riuscita: {text.strip()[-200:]}")
+        elif text.split():
+            report["azioni"].append(f"build vecchie tolte ({agent}): {', '.join(text.split())}")
+
+
 def _puntatore(amb: Ambiente, ev: dict) -> tuple[bool, list[str]]:
     """For a waiting job: is its issue closed, and what it still waits for (G19)."""
     rcfg = amb.cfg["repository"].get(ev["repo"]) or {}
@@ -77,7 +96,8 @@ def _puntatore(amb: Ambiente, ev: dict) -> tuple[bool, list[str]]:
     return False, puntatore.attese(amb.gh, rcfg, ev["repo"], item.get("body") or "")
 
 
-def controlla(amb: Ambiente, cred: Optional[Callable[[str], tuple[int, str]]] = stato_credenziale) -> dict:
+def controlla(amb: Ambiente, cred: Optional[Callable[[str], tuple[int, str]]] = stato_credenziale,
+              pulizia: Optional[Callable[[str], tuple[int, str]]] = None) -> dict:
     ora = amb.ora()
     report: dict = {"ora": ora.isoformat(timespec="minutes"), "azioni": [], "catene": []}
     minuti = amb.cfg["limiti"]["minuti"]
@@ -100,6 +120,11 @@ def controlla(amb: Ambiente, cred: Optional[Callable[[str], tuple[int, str]]] = 
         elif last.stato == "attesa-ci" and age > 30 and last.sha and last.pr:
             res = ci.gestisci(amb, {"repo": v.repo, "sha": last.sha, "pr": last.pr, "evento": "salute"})
             report["azioni"].append(f"{last.catena}: CI controllata ({'; '.join(res)})")
+
+    # Before the disk is measured: when it is full no session starts, so this is
+    # the only place that can free it without the owner.
+    if pulizia is not None:
+        _pulizia(report, pulizia)
 
     # Waiting jobs. Below the minimum free space every job would only go back
     # in the queue (lavoro.py checks the disk before the agent), with one more
