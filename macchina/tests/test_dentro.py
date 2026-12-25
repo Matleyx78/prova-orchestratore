@@ -7,8 +7,10 @@ import json
 import os
 import pathlib
 import stat
+import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -84,6 +86,135 @@ class ArgvTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("-p") + 1], "catena-high")
         self.assertNotIn("-c", argv)
         self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", argv)
+
+
+class PuliziaTest(unittest.TestCase):
+    ORA = 1_800_000_000.0
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.catene = pathlib.Path(tmp.name)
+        patch = mock.patch.object(dentro, "CATENE", self.catene)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def _clone(self, nome: str, ore: float) -> pathlib.Path:
+        clone = self.catene / "codex" / nome
+        (clone / ".git").mkdir(parents=True)
+        (clone / "build" / "ci").mkdir(parents=True)
+        (clone / "build" / "ci" / "x.o").write_text("x")
+        fetch = clone / ".git" / "FETCH_HEAD"
+        fetch.write_text("")
+        os.utime(fetch, (self.ORA - ore * 3600,) * 2)
+        return clone
+
+    def test_solo_i_cloni_fermi(self) -> None:
+        fermo, attivo = self._clone("tg-1", 4.1), self._clone("tg-2", 3.9)
+        self.assertEqual(dentro.pulisci("codex", self.ORA), ["tg-1"])
+        self.assertFalse((fermo / "build").exists())
+        self.assertFalse((fermo / "build-da-togliere").exists())
+        self.assertTrue((fermo / ".git").exists())
+        self.assertTrue((attivo / "build" / "ci" / "x.o").exists())
+        self.assertEqual(dentro.pulisci("codex", self.ORA), [])
+
+    def test_clone_in_preparazione(self) -> None:
+        clone = self._clone("tg-1", 9)
+        (clone / ".git" / "FETCH_HEAD").unlink()
+        self.assertEqual(dentro.pulisci("codex", self.ORA), [])
+        self.assertTrue((clone / "build").exists())
+
+    def test_collegamento_mai_seguito(self) -> None:
+        clone = self._clone("tg-1", 9)
+        fuori = self.catene / "fuori"
+        (clone / "build").rename(fuori)
+        (clone / "build").symlink_to(fuori)
+        self.assertEqual(dentro.pulisci("codex", self.ORA), [])
+        self.assertTrue((fuori / "ci" / "x.o").exists())
+
+    def test_pulizia_interrotta(self) -> None:
+        clone = self._clone("tg-1", 9)
+        (clone / "build").rename(clone / "build-da-togliere")
+        dentro.pulisci("codex", self.ORA)
+        self.assertFalse((clone / "build-da-togliere").exists())
+
+    def test_ogni_lavoro_aggiorna_la_data(self) -> None:
+        """prepare_clone, with a real git: its fetch is what marks the clone as used."""
+        env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="x", GIT_AUTHOR_EMAIL="x@x",
+                   GIT_COMMITTER_NAME="x", GIT_COMMITTER_EMAIL="x@x")
+        origine = self.catene / "origine"
+        clone = self.catene / "codex" / "tg-1"
+        for args in (["init", "-q", "-b", "main", str(origine)],
+                     ["-C", str(origine), "commit", "-q", "--allow-empty", "-m", "x"],
+                     ["clone", "-q", str(origine), str(clone)]):
+            subprocess.run(["git", *args], check=True, env=env)
+        fetch = clone / ".git" / "FETCH_HEAD"
+        self.assertFalse(fetch.exists())
+        job = {"agente": "codex", "clone": str(clone), "repo": "a/b", "ramo_principale": "main"}
+        dentro.prepare_clone(job, env)
+        os.utime(fetch, (1000, 1000))
+        dentro.prepare_clone(job, env)
+        self.assertGreater(fetch.stat().st_mtime, 1000)
+
+    def test_piu_lunga_di_ogni_lavoro(self) -> None:
+        cfg = tomllib.loads((dentro.CODICE / "macchina.toml").read_text(encoding="utf-8"))["limiti"]
+        self.assertGreater(dentro.ORE_BUILD * 60, max(cfg["minuti"].values()) + cfg["attesa_github_minuti"])
+
+
+class AmbienteTest(unittest.TestCase):
+    def test_ccache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp}):
+            env = dentro.prepare_home("t")
+        self.assertEqual(env["CMAKE_CXX_COMPILER_LAUNCHER"], "ccache")
+        self.assertEqual(env["CCACHE_NOHASHDIR"], "1")
+        # The sandbox of Codex must be able to write where the cache is.
+        installa = (dentro.CODICE / "installa").read_text(encoding="utf-8")
+        self.assertIn('writable_roots = ["/srv/catene/ccache"]', installa)
+
+    def test_risorse(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            (base / "a" / "run.service").mkdir(parents=True)
+            (base / "a" / "run.service" / "memory.peak").write_text("7536320512\n")
+            (base / "a" / "run.service" / "memory.events").write_text("low 0\nmax 12\noom 3\noom_kill 2\n")
+            (base / "cgroup").write_text("0::/a/run.service\n")
+            got = dentro.risorse(base, base / "cgroup")
+            self.assertEqual(got, {"memoria_mb": 7187, "uccisi_memoria": 2})
+            self.assertEqual(dentro.risorse(base, base / "manca"), {})
+        let = agenti.Lettura("codex", configurazione.Scelta("m", "high", "t"))
+        let.leggi_riga(json.dumps({"type": "macchina.risorse", **got}))
+        self.assertEqual((let.memoria_mb, let.uccisi_memoria), (7187, 2))
+
+
+class AvviaAgenteTest(unittest.TestCase):
+    """bin/avvia-agente with fake system commands: only the arguments are checked."""
+
+    def _lancia(self, *args: str) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            for nome in ("systemd-run", "runuser", "install", "rm"):
+                finto = pathlib.Path(tmp) / nome
+                finto.write_text(f'#!/bin/sh\necho {nome} "$@"\n')
+                finto.chmod(0o755)
+            res = subprocess.run(["bash", str(dentro.CODICE / "bin" / "avvia-agente"), *args],
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                                 env=dict(os.environ, PATH=f"{tmp}:/usr/bin:/bin"))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res.stdout
+
+    def test_compilazioni_quante_le_cpu_concesse(self) -> None:
+        for cpu, jobs in (("400%", 4), ("250%", 2), ("50%", 1)):
+            with self.subTest(cpu=cpu):
+                out = self._lancia("codex", cpu, "8G", "7200")
+                self.assertIn(f"OMP_NUM_THREADS={jobs} ", out)
+                self.assertIn(f"CMAKE_BUILD_PARALLEL_LEVEL={jobs} ", out)
+                self.assertIn("OOMPolicy=continue", out)
+                self.assertIn(f"CPUQuota={cpu} ", out)
+
+    def test_pulizia(self) -> None:
+        out = self._lancia("claude", "--pulizia")
+        self.assertTrue(out.startswith("runuser -u agente-claude -- "), out)
+        self.assertTrue(out.strip().endswith("dentro.py claude --pulizia"), out)
+        self.assertNotIn("systemd-run", out)
 
 
 class AvviaTest(unittest.TestCase):

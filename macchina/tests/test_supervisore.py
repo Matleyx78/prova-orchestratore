@@ -693,6 +693,26 @@ class CatenaTest(Base):
         self.assertEqual(self.amb.stato.in_attesa(), [])
         self.assertFalse(any("coda ferma" in a for a in rep["azioni"]))
 
+    def test_salute_libera_il_disco_prima_di_misurarlo(self) -> None:
+        # With the disk full no session starts: the cleanup of «Salute» must
+        # come before the measure, or the queue would wait for the owner.
+        spazio = [5.0]
+        self.amb.spazio_libero_gb = lambda p: spazio[0]
+        ev = lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex")
+        lavoro.esegui(self.amb, ev)
+
+        def pulizia(agent: str) -> tuple[int, str]:
+            if agent == "claude":
+                return 1, "sudo: non riuscito"
+            spazio[0] = 50.0
+            return 0, "tg-1\ntg-2\n"
+        rep = salute.controlla(self.amb, cred=None, pulizia=pulizia)
+        self.assertEqual(self.eventi(), [ev])
+        self.assertIn("build vecchie tolte (codex): tg-1, tg-2", rep["azioni"])
+        self.assertIn("pulizia delle build di claude non riuscita: sudo: non riuscito", rep["azioni"])
+        rep = salute.controlla(self.amb, cred=None, pulizia=lambda agent: (0, ""))
+        self.assertFalse(any("build" in a for a in rep["azioni"]))
+
     def _orologio(self) -> list:
         t, pause = [T0], []
 

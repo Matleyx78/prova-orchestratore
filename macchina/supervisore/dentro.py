@@ -3,7 +3,8 @@
 
 stdin: first line the GitHub token for this job, second line the job (JSON,
 see agenti.Lavoro.descrizione). stdout: the CLI's JSON events, plus events of
-type "macchina.*" written here (version, session log, exit code, errors).
+type "macchina.*" written here (version, session log, memory, exit code, errors).
+With --pulizia (avvia-agente, called by «Salute»): remove old build folders.
 
 Standard library only: it runs as the agent user, with the code of the
 machine read-only in /srv/macchina/codice.
@@ -16,8 +17,10 @@ import os
 import pathlib
 import pwd
 import re
+import shutil
 import subprocess
 import sys
+import time
 from typing import NoReturn
 
 CODICE = pathlib.Path(__file__).resolve().parent.parent
@@ -32,6 +35,9 @@ REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,60}$")
 UUID_RE = re.compile(r"^[0-9a-f-]{8,64}$")
+# Hours without a job after which the build folder of a clone goes away. Longer
+# than the longest job (macchina.toml, minuti): a build in use is never touched.
+ORE_BUILD = 4
 
 CLAUDE_TOOLS = ",".join([
     "Read", "Edit", "Write", "Glob", "Grep",
@@ -82,6 +88,12 @@ def prepare_home(token: str) -> dict:
         "CCACHE_BASEDIR": str(CATENE),
         "CCACHE_DIR": str(CATENE / "ccache"),
         "CCACHE_COMPILERCHECK": "content",
+        # One clone per issue and agent: without the folder in the hash (-g puts
+        # it there) a new clone finds in the cache what another one compiled.
+        "CCACHE_NOHASHDIR": "1",
+        # Read by CMake when it configures a new build folder.
+        "CMAKE_C_COMPILER_LAUNCHER": "ccache",
+        "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
     })
     return env
 
@@ -109,6 +121,47 @@ def prepare_clone(job: dict, env: dict) -> pathlib.Path:
     if (clone / ".gitmodules").exists() and "third_party/solid-space" in (clone / ".gitmodules").read_text():
         run(["git", "submodule", "update", "--quiet", "--init", "third_party/solid-space"], cwd=clone, env=env)
     return clone
+
+
+def pulisci(agent: str, adesso: float) -> list[str]:
+    """Remove the build folders of the clones with no job for ORE_BUILD hours.
+
+    A build of Tecnigrafo takes almost 4 GB and there is a clone per issue. The
+    last job of a clone is the date of its FETCH_HEAD: prepare_clone fetches at
+    every start. The clone stays; with ccache a new build takes minutes.
+    """
+    tolte = []
+    for clone in sorted((CATENE / agent).iterdir()):
+        build, vecchia = clone / "build", clone / "build-da-togliere"
+        if clone.is_symlink() or build.is_symlink() or vecchia.is_symlink():
+            continue
+        try:
+            ultimo = (clone / ".git" / "FETCH_HEAD").stat().st_mtime
+        except OSError:
+            continue  # not a clone, or a clone being made now
+        if adesso - ultimo < ORE_BUILD * 3600:
+            continue
+        # Leftover of a cleanup that was interrupted.
+        shutil.rmtree(vecchia, ignore_errors=True)
+        if not build.is_dir():
+            continue
+        # Renamed first: a job that starts now finds no build, not half a build.
+        build.rename(vecchia)
+        shutil.rmtree(vecchia)
+        tolte.append(clone.name)
+    return tolte
+
+
+def risorse(radice: pathlib.Path = pathlib.Path("/sys/fs/cgroup"),
+            gruppo: pathlib.Path = pathlib.Path("/proc/self/cgroup")) -> dict:
+    """Memory peak of this job (page cache included) and processes killed for memory."""
+    try:
+        cg = radice / gruppo.read_text(encoding="utf-8").strip().split(":", 2)[2].lstrip("/")
+        eventi = dict(r.split() for r in (cg / "memory.events").read_text(encoding="utf-8").splitlines())
+        return {"memoria_mb": int((cg / "memory.peak").read_text(encoding="utf-8")) // 2**20,
+                "uccisi_memoria": int(eventi["oom_kill"])}
+    except (OSError, ValueError, IndexError, KeyError):
+        return {}
 
 
 def version(cmd: list[str], env: dict) -> str:
@@ -197,6 +250,10 @@ def main() -> int:
         fail("agente sconosciuto")
     if pwd.getpwuid(os.getuid()).pw_name != f"agente-{agent}":
         fail("utente sbagliato per questo agente")
+    if sys.argv[2:] == ["--pulizia"]:
+        for nome in pulisci(agent, time.time()):
+            print(nome)
+        return 0
     token = sys.stdin.readline().strip()
     try:
         job = json.loads(sys.stdin.readline())
@@ -236,6 +293,7 @@ def main() -> int:
                 pass
     code = proc.wait()
     emit("registro", sessione=session, **read_log(agent, session))
+    emit("risorse", **risorse())
     emit("uscita", codice=code)
     return 0 if code == 0 else 1
 

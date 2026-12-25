@@ -12,6 +12,10 @@ to judge), saltata.
 
 The agent probes start real sessions through bin/avvia-agente, with tiny
 prompts on a clone of prova-orchestratore: a few thousand tokens each.
+
+compila-codex and compila-claude build and test Tecnigrafo inside a session,
+with the limits of a real job. They take 15 to 40 minutes each, so they run
+only when named.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import datetime as dt
 import json
 import os
 import pathlib
+import re
 import shutil
 import socket
 import subprocess
@@ -34,6 +39,7 @@ from supervisore import agenti, configurazione  # noqa: E402
 
 AVVIA = "/srv/macchina/bin/avvia-agente"
 REPO = "Matleyx78/prova-orchestratore"
+TECNIGRAFO = "Matleyx78/tecnigrafo"
 RIGHE: list[tuple[str, str, str]] = []
 PROMPT_NIENTE = ("Questa è una sonda della macchina: non modificare file, non fare commit, non "
                  "commentare su GitHub. {extra} Poi rispondi con l'esito strutturato: stato "
@@ -51,12 +57,13 @@ def sh(args: list[str], **kw) -> subprocess.CompletedProcess:
 
 
 def sessione(agente: str, modello: str, impegno: str, prompt: str, ripresa: str | None = None,
-             minuti: int = 15) -> agenti.Lettura:
+             minuti: int = 15, repo: str = REPO, clone: str = "sonde",
+             cpu: str = "200%", memoria: str = "4G") -> agenti.Lettura:
     lav = agenti.Lavoro(
-        agente=agente, repo=REPO, clone=f"/srv/catene/{agente}/sonde",
+        agente=agente, repo=repo, clone=f"/srv/catene/{agente}/{clone}",
         ramo=None, ramo_principale="main", prompt=prompt,
         scelta=configurazione.Scelta(modello, impegno, "sonda"), sessione=str(uuid.uuid4()),
-        minuti=minuti, cpu="200%", memoria="4G", ripresa=ripresa)
+        minuti=minuti, cpu=cpu, memoria=memoria, ripresa=ripresa)
     log = pathlib.Path("/var/log/macchina") / f"sonda-{agente}-{dt.datetime.now():%H%M%S}.jsonl"
     with log.open("w") as fh:
         let = agenti.avvia(lav, "", fh, comando=AVVIA, prefisso=())
@@ -323,6 +330,67 @@ def preverifica() -> None:
     shutil.rmtree(clone, ignore_errors=True)
 
 
+def conta_ccache(agent: str) -> tuple[int, int]:
+    """(reused, compiled) from the statistics of the shared cache, read as the agent."""
+    out = sh(["runuser", "-u", f"agente-{agent}", "--", "env", "CCACHE_DIR=/srv/catene/ccache",
+              "ccache", "--print-stats"], cwd="/").stdout
+    n = {r.split()[0]: int(r.split()[1]) for r in out.splitlines()
+         if len(r.split()) == 2 and r.split()[1].isdigit()}
+    return n.get("direct_cache_hit", 0) + n.get("preprocessed_cache_hit", 0), n.get("cache_miss", 0)
+
+
+def test_passati(testo: str) -> int:
+    """How many tests passed according to the log of ctest; 0 unless all did."""
+    match = re.search(r"^100% tests passed, 0 tests failed out of (\d+)", testo, re.MULTILINE)
+    return int(match.group(1)) if match else 0
+
+
+def giudica_compila(registri: dict[str, str], usati: int, uccisi: int | None, uscita: int | None) -> list[str]:
+    """What is wrong with a build of Tecnigrafo inside a session; empty when it is fine."""
+    problemi = [f"{nome}: test non tutti verdi o non finiti" for nome in ("test", "verifica")
+                if not test_passati(registri.get(nome, ""))]
+    if usati <= 0:
+        problemi.append("ccache non usata")
+    if uccisi is None:
+        problemi.append("memoria del lavoro non letta")
+    elif uccisi:
+        problemi.append(f"{uccisi} processi uccisi per memoria")
+    if uscita != 0:
+        problemi.append(f"uscita {uscita}")
+    return problemi
+
+
+def compila(agent: str) -> None:
+    """Tecnigrafo builds and passes its tests in a session, with the limits of a real job."""
+    cfg = configurazione.Modelli.da_file(CODICE / "modelli.toml")
+    limiti = configurazione.carica()["limiti"]
+    clone = pathlib.Path(f"/srv/catene/{agent}/sonda-tecnigrafo")
+    shutil.rmtree(clone, ignore_errors=True)  # a build left there would prove nothing
+    prima = conta_ccache(agent)
+    da = dt.datetime.now()
+    let = sessione(agent, cfg.scegli(agent, "esecuzione", "media").modello, "medium", PROMPT_NIENTE.format(
+        extra=("Esegui `scripts/controlla.sh` una volta sola, in primo piano, e aspetta che finisca: "
+               "dura da 10 a 40 minuti. Non correggere niente, anche se fallisce."),
+        riepilogo="le righe finali di ogni passo (formato, compila, test, verifica) con esito e secondi"),
+        minuti=90, repo=TECNIGRAFO, clone=clone.name, cpu=limiti["cpu"], memoria=limiti["memoria"])
+    minuti = (dt.datetime.now() - da).total_seconds() / 60
+    dopo = conta_ccache(agent)
+    registri = {}
+    for nome in ("test", "verifica"):
+        try:
+            registri[nome] = (clone / "build" / "controlla" / f"{nome}.log").read_text(errors="replace")
+        except OSError:
+            pass
+    riusati, compilati = dopo[0] - prima[0], dopo[1] - prima[1]
+    problemi = giudica_compila(registri, riusati + compilati, let.uccisi_memoria, let.uscita)
+    riga(f"{agent}: Tecnigrafo compila e passa i test in una sessione", "NO" if problemi else "ok",
+         f"{'; '.join(problemi) or 'nessun problema'}; {minuti:.0f} min; "
+         f"test {test_passati(registri.get('test', ''))}, verifica {test_passati(registri.get('verifica', ''))}; "
+         f"ccache: {riusati} riusati, {compilati} compilati; picco di memoria "
+         f"{let.memoria_mb if let.memoria_mb is not None else '?'} MB su {limiti['memoria']} (cache dei file compresa); "
+         + descrivi(let))
+
+
 def cloud_codex() -> None:
     """Start a Codex Cloud task from the CLI with a chosen model (codex exec --cloud).
 
@@ -376,7 +444,9 @@ PROBES = {
     "sandbox-codex": lambda: sandbox("codex"), "sandbox-claude": lambda: sandbox("claude"),
     "credenziale": credenziale_assente, "claude-init": claude_init, "preverifica": preverifica,
     "cloud-codex": cloud_codex,
+    "compila-codex": lambda: compila("codex"), "compila-claude": lambda: compila("claude"),
 }
+SOLO_A_NOME = ("compila-codex", "compila-claude")
 
 
 def main(argv: list[str]) -> int:
@@ -386,7 +456,7 @@ def main(argv: list[str]) -> int:
     # Tables and session logs in /var/log/macchina stay readable by the group
     # osservatori (setgid folder) and by nobody else.
     os.umask(0o027)
-    names = argv or list(PROBES)
+    names = argv or [n for n in PROBES if n not in SOLO_A_NOME]
     unknown = [n for n in names if n not in PROBES]
     if unknown:
         print("sonde sconosciute: " + ", ".join(unknown) + "\nsonde: " + ", ".join(PROBES), file=sys.stderr)

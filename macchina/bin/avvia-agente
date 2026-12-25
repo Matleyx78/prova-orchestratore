@@ -5,6 +5,7 @@
 #
 #   avvia-agente <claude|codex> <cpu%> <memory> <seconds>   job on stdin
 #   avvia-agente <claude|codex> --stato                     credential status
+#   avvia-agente <claude|codex> --pulizia                   old build folders
 #
 # stdin of a job: first line the GitHub token, second line the job (JSON).
 # Both pass through to dentro.py; the token never appears in a command line.
@@ -39,10 +40,23 @@ if [ "${2:-}" = "--stato" ]; then
   exit "$rc"
 fi
 
+# Remove the build folders the agent no longer uses («Salute», dentro.py): the
+# clones are readable by their owner only, so the supervisor cannot do it.
+if [ "${2:-}" = "--pulizia" ]; then
+  cd /
+  exec runuser -u "$user" -- /usr/bin/python3 -I "$code/supervisore/dentro.py" "$agent" --pulizia
+fi
+
 cpu="${2:-}" mem="${3:-}" secs="${4:-}"
 [[ "$cpu" =~ ^[0-9]{1,4}%$ ]] || { echo "cpu non valida: $cpu" >&2; exit 2; }
 [[ "$mem" =~ ^[0-9]{1,5}[MG]$ ]] || { echo "memoria non valida: $mem" >&2; exit 2; }
 [[ "$secs" =~ ^[0-9]{2,6}$ ]] || { echo "durata non valida: $secs" >&2; exit 2; }
+
+# CPUQuota does not change what nproc says (every CPU of the VM): a build
+# would start one compiler per CPU and run out of memory. nproc reads
+# OMP_NUM_THREADS, cmake --build reads CMAKE_BUILD_PARALLEL_LEVEL.
+jobs=$(( ${cpu%\%} / 100 ))
+[ "$jobs" -ge 1 ] || jobs=1
 
 # A fresh home for every job: nothing (crontab, .bashrc, aliases, git hooks)
 # passes from one job to the next (4.13).
@@ -50,10 +64,14 @@ work_home="/home/$user/lavoro"
 rm -rf --one-file-system "$work_home"
 install -d -o "$user" -g "$user" -m 700 "$work_home"
 
+# OOMPolicy=continue: when the memory runs out the kernel kills one process
+# (a compiler, the linker) and the session goes on; with the default, systemd
+# would stop the whole unit, agent included.
 exec systemd-run --quiet --pipe --wait --collect \
   --uid="$user" --gid="$user" \
   --working-directory="/srv/catene/$agent" \
   -p CPUQuota="$cpu" -p MemoryMax="$mem" -p RuntimeMaxSec="$secs" \
+  -p OOMPolicy=continue \
   -p KillMode=control-group -p NoNewPrivileges=yes -p PrivateTmp=yes \
   -p ProtectSystem=strict \
   -p ReadWritePaths="/srv/catene/$agent -/srv/catene/ccache /home/$user $state" \
@@ -61,6 +79,7 @@ exec systemd-run --quiet --pipe --wait --collect \
   -E HOME="$work_home" -E LANG=C.UTF-8 -E LC_ALL=C.UTF-8 -E TZ=UTC \
   -E PATH=/usr/local/bin:/usr/bin:/bin \
   -E CODEX_HOME="$state/codex" -E CATENA_CLAUDE_TOKEN="$state/token" \
+  -E OMP_NUM_THREADS="$jobs" -E CMAKE_BUILD_PARALLEL_LEVEL="$jobs" \
   -E CCACHE_UMASK=002 -E QT_QPA_PLATFORM=offscreen \
   -E CMAKE_PREFIX_PATH=/opt/qt/6.12.0/gcc_64 \
   /usr/bin/python3 -I "$code/supervisore/dentro.py" "$agent"
