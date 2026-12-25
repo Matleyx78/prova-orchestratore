@@ -41,3 +41,12 @@ analisi = { modello = "claude-opus-5-6", impegno = "medium" }
 facile = "leggera"
 media = "media"
 impegnativa = "forte"
+
+# Effort written by the plan in the issue ("**Impegno:** alto") → band. It wins
+# over the label: a "media" issue with "alto" runs in the band forte.
+[impegni]
+basso = "leggera"
+medio = "media"
+alto = "forte"
+"molto alto" = "forte"
+massimo = "forte"

@@ -15,6 +15,10 @@ autore = "Matleyx78"
 # "ferma" (default, P3) or "avvisa" (only during the F0 probes).
 modello_non_verificato = "ferma"
 
+# Optional keys of a repository:
+#   controlli_ignorati  check names that do not count for the green criterion;
+#   senza_revisione     issue labels whose pull request gets `pronta` with a
+#                       green CI, without the review of the other agent.
 [repository."Matleyx78/prova-orchestratore"]
 # Check names that must be present and green on the head commit.
 controlli_attesi = ["test", "Separazione dei riferimenti", "Puntatore del sottomodulo"]

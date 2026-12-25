@@ -4,6 +4,9 @@ Green means, for one commit SHA:
 - every expected check is present (no checks is never green);
 - for every check name only its latest attempt counts;
 - every latest attempt is completed with success, neutral or skipped.
+
+Checks that say nothing about the code (``controlli_ignorati``: in Tecnigrafo
+the job "unisci", the merge command, red after a refusal) do not count at all.
 """
 
 from __future__ import annotations
@@ -62,8 +65,9 @@ def _run_id(run: dict) -> int | None:
 
 
 def valuta(sha: str, check_runs: Iterable[dict], attesi: Iterable[str],
-           annotazioni: Iterable[str] = ()) -> Esito:
-    latest = latest_per_name(check_runs)
+           annotazioni: Iterable[str] = (), ignorati: Iterable[str] = ()) -> Esito:
+    skip = set(ignorati)
+    latest = latest_per_name(r for r in check_runs if r.get("name") not in skip)
     expected = list(attesi)
     missing = tuple(n for n in expected if n not in latest)
     if not latest:

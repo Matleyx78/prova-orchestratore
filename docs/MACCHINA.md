@@ -282,9 +282,29 @@ di backup della VM sul Proxmox (G12) esiste.
 
 Il pilota (F4, D10) è una catena dei repository veri, anche a tappa aperta,
 con ADR e regole scritti **prima**, sulla **stessa coppia di tappe** di
-Tecnigrafo e solid-space (solid-space#476, punto 7): parte quando sono pronti
-tutti e due. Si prepara mentre girano le prove, così
-non aspetta la fine di F3:
+Tecnigrafo e solid-space (solid-space#476, punto 7). Si prepara mentre girano
+le prove, così non aspetta la fine di F3.
+
+**In due parti (decisione del 25/12/2026).** Prima alcune catene della 0.8.3,
+solo in Tecnigrafo: la tappa è aperta e non dipende da solid-space. Poi la
+coppia di tappe, con la dipendenza fra i due repository, quando è pronto anche
+solid-space (punto 6). Per la prima parte servono i punti 1–5 e 7, senza
+solid-space, e questi adattamenti del supervisore:
+
+- un controllo che non riguarda il codice non conta per il verde
+  (`controlli_ignorati`: il job `unisci` di Tecnigrafo resta rosso sul commit
+  dopo un rifiuto);
+- i riferimenti a CI verde vanno a `pronta` senza revisione dell'altro agente
+  (`senza_revisione`: in Tecnigrafo li rivede il responsabile);
+- la fascia di un'esecuzione è quella della riga «Impegno» della issue, se c'è,
+  altrimenti quella dell'etichetta; i riferimenti usano la loro riga di
+  `modelli.toml`;
+- da fare: pull request senza `Closes` e revisioni delle interfacce; smistamento
+  delle [decisione].
+
+Le due chiavi si scrivono nella voce del repository in `macchina.toml`.
+
+I punti da preparare:
 
 1. **ADR nuovo**, AGENTS.md, `docs/agenti/catena.md` e guida di Tecnigrafo con
    le regole della macchina (D2, D5–D9, D11, D12): una PR in Tecnigrafo,

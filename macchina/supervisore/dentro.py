@@ -39,6 +39,7 @@ CLAUDE_TOOLS = ",".join([
     "Bash(scripts/controlla.sh:*)", "Bash(bash scripts/controlla.sh:*)",
     "Bash(scripts/ci-errori.sh:*)", "Bash(bash scripts/ci-errori.sh:*)",
     "Bash(cmake:*)", "Bash(ctest:*)", "Bash(ninja:*)",
+    "Bash(clang-format:*)", "Bash(clang-format-18:*)", "Bash(jq:*)",
 ])
 
 
