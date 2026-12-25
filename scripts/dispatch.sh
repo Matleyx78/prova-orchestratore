@@ -3,11 +3,13 @@
 # `locale`): a repository_dispatch "lavoro" to the private repository.
 # Never writes a mention.
 # Usage: scripts/dispatch.sh <issue> <pr|-> <ruolo> <giro> <agente> <motivo> [opzioni-json]
-# Environment: MACCHINA_REPO (default Matleyx78/macchina-catena); the token is
+# Environment: GITHUB_REPOSITORY (repository of the issue: set by Actions, by
+# hand only for another repository served by the machine); MACCHINA_REPO
+# (default Matleyx78/macchina-catena); the token is
 # MACCHINA_DISPATCH_TOKEN, or else GH_TOKEN_UTENTE / GH_TOKEN (the owner's).
 set -euo pipefail
 
-repo="Matleyx78/prova-orchestratore"
+repo="${GITHUB_REPOSITORY:-Matleyx78/prova-orchestratore}"
 privato="${MACCHINA_REPO:-Matleyx78/macchina-catena}"
 issue="${1:-}" pr="${2:-}" ruolo="${3:-}" giro="${4:-}" agente="${5:-}" motivo="${6:-}" opzioni="${7:-}"
 [ -n "$opzioni" ] || opzioni='{}'
@@ -27,4 +29,4 @@ payload="$(jq -n --arg repo "$repo" --argjson issue "$issue" --argjson pr "$pr" 
   '{event_type: "lavoro", client_payload: {repo: $repo, issue: $issue, pr: $pr, ruolo: $ruolo,
     giro: $giro, agente: $agente, sha: null, motivo: $motivo, opzioni: $opzioni}}')"
 printf '%s' "$payload" | GH_TOKEN="$token" gh api "repos/$privato/dispatches" --input - --silent
-echo "lavoro mandato alla macchina: #$issue $ruolo giro $giro ($agente)"
+echo "lavoro mandato alla macchina: $repo#$issue $ruolo giro $giro ($agente)"

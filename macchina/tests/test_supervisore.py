@@ -808,5 +808,48 @@ class CiTest(Base):
         self.assertIn("ignorato", out[0])
 
 
+class DueRepositoryTest(Base):
+    """Two repositories, the same issue and pull request numbers: nothing mixes."""
+
+    ALTRO = "Matleyx78/solid-space-prova"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.gh.nuova_issue(self.ALTRO, 10, ["agente:claude", "pacchetto", "media"], "[PS9] prova")
+
+    def test_catene_con_gli_stessi_numeri(self) -> None:
+        shas = {REPO: "a" * 40, self.ALTRO: "b" * 40}
+
+        def pubblica(let, lav):
+            self.gh.nuova_pr(lav.repo, 20, 10, shas[lav.repo])
+            let.esito = {"stato": "finito", "sha": shas[lav.repo]}
+        self.agente.azioni = [pubblica, pubblica]
+        for repo, agente in ((REPO, "codex"), (self.ALTRO, "claude")):
+            lavoro.esegui(self.amb, lavoro.evento(repo, 10, None, "esecuzione", 0, agente))
+        self.assertEqual(len({l.clone for l in self.agente.lavori}), 2)
+        self.assertEqual(self.eventi(), [])
+
+        # Only the second repository turns green, with its own expected checks.
+        for repo, sha in shas.items():
+            self.gh.controlli(repo, sha, ("test", "completed", "success"))
+            ci.gestisci(self.amb, {"repo": repo, "sha": sha, "pr": 20})
+        [ev] = self.eventi()
+        self.assertEqual((ev["repo"], ev["ruolo"], ev["agente"]), (self.ALTRO, "revisione", "codex"))
+        for repo in shas:
+            catene = {m.catena for n in (10, 20)
+                      for m in protocollo.dai_commenti(self.gh.comments.get((repo, n), []), "Matleyx78")}
+            self.assertEqual(catene, {f"{repo}#10"})
+
+    def test_coda_e_salute(self) -> None:
+        self.amb.stato.sospendi("codex", T0 + dt.timedelta(hours=1), "quota")
+        self.gh.issues[(self.ALTRO, 10)]["labels"][0]["name"] = "agente:codex"
+        for repo in (REPO, self.ALTRO):
+            lavoro.esegui(self.amb, lavoro.evento(repo, 10, None, "esecuzione", 0, "codex"))
+        self.assertEqual(len(self.amb.stato.in_attesa()), 2)
+        self.amb.ora = lambda: T0 + dt.timedelta(hours=2)
+        salute.controlla(self.amb, cred=None)
+        self.assertEqual({e["repo"] for e in self.eventi()}, {REPO, self.ALTRO})
+
+
 if __name__ == "__main__":
     unittest.main()

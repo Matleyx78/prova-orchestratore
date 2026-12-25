@@ -10,9 +10,12 @@
 # the same tag would hide one another ([P30] and [P31] behind the T9 probes,
 # renamed by hand in #69 and #70). Pull requests are not looked at.
 # Usage: scripts/apri-prove.sh [folder]
+# Environment: GITHUB_REPOSITORY=owner/name to create them in another repository
+# of the machine; NUMERI="TAG=N TAG=N" for the {{TAG}} of issues that live in
+# another repository.
 set -euo pipefail
 
-repo="Matleyx78/prova-orchestratore"
+repo="${GITHUB_REPOSITORY:-Matleyx78/prova-orchestratore}"
 dir="$(cd "$(dirname "$0")/.." && pwd)/${1:-prove/issue}"
 [ -d "$dir" ] || { echo "cartella inesistente: $dir" >&2; exit 2; }
 
@@ -46,6 +49,11 @@ while IFS=$'\t' read -r number title; do
   tag_title["$tag"]="$title"
 done < <(gh api --paginate "repos/$repo/issues?state=all&per_page=100" \
   --jq '.[] | select(has("pull_request") | not) | [.number, .title] | @tsv')
+
+for pair in ${NUMERI:-}; do
+  [[ "$pair" =~ ^([A-Za-z0-9]+)=([0-9]+)$ ]] || { echo "NUMERI non valido: $pair" >&2; exit 2; }
+  numbers["${BASH_REMATCH[1]}"]="${BASH_REMATCH[2]}"
+done
 
 # Check every file before creating anything.
 errors=0

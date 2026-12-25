@@ -2,9 +2,10 @@
 # Start (or resume) the work on an issue, writing the mention as the owner.
 # The agent is the one of the issue's "agente:" label.
 # Usage: scripts/avvia.sh <issue-number> <reason>
+# GITHUB_REPOSITORY=owner/name for an issue of another repository of the machine.
 set -euo pipefail
 
-repo="Matleyx78/prova-orchestratore"
+repo="${GITHUB_REPOSITORY:-Matleyx78/prova-orchestratore}"
 issue="${1:-}" reason="${2:-}"
 case "$issue" in ''|*[!0-9]*) echo "usage: $0 <issue-number> <reason>" >&2; exit 2;; esac
 
