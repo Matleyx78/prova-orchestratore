@@ -18,7 +18,7 @@ case "$issue" in ''|*[!0-9]*) usage ;; esac
 case "$giro" in ''|*[!0-9]*) usage ;; esac
 case "$pr" in -|'') pr=null ;; *[!0-9]*) usage ;; esac
 case "$agente" in claude|codex) ;; *) usage ;; esac
-case "$ruolo" in esecuzione|revisione|correzioni|correzioni-ci|analisi|ripresa) ;; *) usage ;; esac
+case "$ruolo" in esecuzione|revisione|correzioni|correzioni-ci|analisi|ripresa|smistamento) ;; *) usage ;; esac
 
 token="${MACCHINA_DISPATCH_TOKEN:-${GH_TOKEN_UTENTE:-${GH_TOKEN:-}}}"
 [ -n "$token" ] || { echo "nessun token per mandare l'evento alla macchina" >&2; exit 1; }

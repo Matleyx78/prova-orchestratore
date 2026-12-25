@@ -23,6 +23,7 @@ NOMI_RUOLO = {
     "esecuzione": "esecuzione", "revisione": "revisione giro {giro}",
     "correzioni": "correzioni del giro {giro}", "correzioni-ci": "correzione della CI ({giro})",
     "analisi": "analisi della CI", "ripresa": "ripresa dopo la decisione",
+    "smistamento": "smistamento",
 }
 
 

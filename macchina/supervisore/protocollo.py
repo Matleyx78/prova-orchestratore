@@ -19,7 +19,8 @@ from typing import Iterable, Optional
 
 VERSIONE = "v1"
 STATI = ("in-coda", "avviato", "attesa-ci", "concluso", "interrotto")
-RUOLI = ("esecuzione", "revisione", "correzioni", "correzioni-ci", "analisi", "ripresa")
+RUOLI = ("esecuzione", "revisione", "correzioni", "correzioni-ci", "analisi", "ripresa",
+         "smistamento")
 AGENTI = ("claude", "codex")
 
 # Order used to decide whether a transition is new: a job never goes back.
