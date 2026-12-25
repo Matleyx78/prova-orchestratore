@@ -92,6 +92,9 @@ def prepare_home(token: str) -> dict:
         # One clone per issue and agent: without the folder in the hash (-g puts
         # it there) a new clone finds in the cache what another one compiled.
         "CCACHE_NOHASHDIR": "1",
+        # Codex adds LC_CTYPE to its commands, Claude does not: with it in the
+        # hash neither finds what the other compiled. LC_ALL is the same.
+        "CCACHE_SLOPPINESS": "locale",
         # Read by CMake when it configures a new build folder.
         "CMAKE_C_COMPILER_LAUNCHER": "ccache",
         "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",

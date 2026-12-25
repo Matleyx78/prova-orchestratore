@@ -500,7 +500,10 @@ con la cache piena (la compilazione passa da 17 minuti e mezzo a 2).
 - **ccache.** La cartella `/srv/catene/ccache` è comune ai due agenti e serve
   a tutti i cloni. La sandbox di Codex la può scrivere solo perché sta nei
   `writable_roots` dei suoi profili: senza, ogni compilazione fallirebbe. Per
-  questo anche `installa --solo-codice` riscrive i profili.
+  questo anche `installa --solo-codice` riscrive i profili. Codex aggiunge
+  `LC_CTYPE` ai suoi comandi: con `CCACHE_SLOPPINESS=locale` la lingua non
+  conta, altrimenti ogni agente ritrova solo i file compilati da sé (visto con
+  le sonde del 25/12/2026).
 - **Percorsi relativi.** Per riusare la cache fra cloni diversi ccache rende
   relativi i percorsi: un test che cerca i suoi file con `__FILE__` non li
   trova. Si usa la cartella dei sorgenti data da CMake.
