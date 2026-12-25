@@ -30,6 +30,12 @@ repository = "Matleyx78/solid-space-prova"
 riga = "Sottomodulo di solid-space"
 ramo_principale = "main"
 
+# The second repository served by the machine (step 5 of G19).
+[repository."Matleyx78/solid-space-prova"]
+controlli_attesi = ["test"]
+preverifica = "python3 -m unittest discover -s tests -t ."
+ramo_principale = "main"
+
 [limiti]
 # Per-job limits for systemd-run (4.1). One chain in F1.
 cpu = "400%"

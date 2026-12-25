@@ -377,6 +377,39 @@ RIAVVIO=1 scripts/passa.sh <agente> <pr> revisione <N>         # un passaggio
 quel lavoro. Senza, un evento ripetuto non fa niente (è il comportamento
 voluto contro i doppioni).
 
+## Servire un altro repository (passo 5 di G19)
+
+La macchina è una sola; ogni repository servito ha la sua voce in
+`macchina.toml` e i suoi workflow. Per aggiungerne uno:
+
+1. **Token**: aggiungi il repository ai due token a grana fine del supervisore
+   e degli agenti (GitHub, *Fine-grained tokens → Edit → Repository access*).
+   Modificare un token non ne cambia il valore: `accessi github-*` non serve.
+   Non premere *Regenerate*.
+2. **`macchina.toml`**: `[repository."owner/nome"]` con `controlli_attesi`,
+   `preverifica` e `ramo_principale`; poi `installa --solo-codice`.
+3. **Nel repository**: `AGENTS.md` con le sezioni che i messaggi della macchina
+   citano, le etichette, `ci-finita.yml`, `decisione.yml` e `riavvia.yml`. Gli
+   script non si copiano: i workflow di `solid-space-prova` li prendono dal
+   `main` di questo repository e il repository giusto arriva da
+   `GITHUB_REPOSITORY`.
+4. **Segreti e variabili**: segreto `MACCHINA_DISPATCH_TOKEN` (*Contents* in
+   lettura e scrittura, solo su `macchina-catena`), variabile `MACCHINA_REPO` e,
+   per ultima, `MOTORE_CATENA` = `locale`.
+5. **Liberare i pacchetti che dipendono da lì**: nel repository del sottomodulo
+   `dopo-il-merge.yml` avvia `liberati.yml` di questo, con il segreto
+   `LIBERATI_TOKEN` (*Actions* in lettura e scrittura, solo su questo
+   repository). Se manca, `liberati.yml` si lancia a mano.
+
+Dal PC si usano gli stessi script, con il repository davanti:
+
+```sh
+GITHUB_REPOSITORY=Matleyx78/solid-space-prova scripts/avvia.sh <issue> "Motivo."
+```
+
+La sentinella gira solo qui: nell'altro repository una catena interrotta la
+ritrova «Salute».
+
 ## Un lavoro che aspetta il puntatore (G19)
 
 Un pacchetto che dipende dal repository del sottomodulo (`**Dipende da:**
