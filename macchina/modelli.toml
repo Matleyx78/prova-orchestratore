@@ -19,6 +19,7 @@ riferimenti = { modello = "gpt-6.2-sol", impegno = "high" }
 correzioni = { modello = "gpt-6.2-sol", impegno = "high" }
 ripresa = { modello = "gpt-6.2-sol", impegno = "high" }
 analisi = { modello = "gpt-6.2-sol", impegno = "medium" }
+smistamento = { modello = "gpt-6.2-sol", impegno = "high" }
 
 [claude]
 impegni_ammessi = ["low", "medium", "high", "xhigh", "max"]
@@ -35,6 +36,7 @@ riferimenti = { modello = "claude-opus-5-6", impegno = "high" }
 correzioni = { modello = "claude-opus-5-6", impegno = "high" }
 ripresa = { modello = "claude-opus-5-6", impegno = "high" }
 analisi = { modello = "claude-opus-5-6", impegno = "medium" }
+smistamento = { modello = "claude-opus-5-6", impegno = "high" }
 
 # Issue difficulty label → band.
 [etichette]

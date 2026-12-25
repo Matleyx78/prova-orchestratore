@@ -20,6 +20,11 @@ CHIUSE_RECENTI = 100
 GIRO = re.compile(r"Giro di revisione:\s*(\d+)")
 REVIEW = re.compile(r"^\s*\**\s*Revisione di (Claude|Codex)", re.IGNORECASE | re.MULTILINE)
 ANALYSIS = re.compile(r"^\s*\**\s*Analisi di (Claude|Codex)", re.IGNORECASE | re.MULTILINE)
+TRIAGE = re.compile(r"^\s*\**\s*Smistamento di (Claude|Codex)", re.IGNORECASE | re.MULTILINE)
+# "Caso diretto: …" in an analysis: cause and correction are in the files of
+# the package and there is only one way (Tecnigrafo, docs/agenti/catena.md).
+DIRETTO = re.compile(r"^[ \t]*(?:[-*][ \t]+)?\**(?:Perché è un )?caso diretto\**[ \t]*:(?![ \t*]*no\b)",
+                     re.IGNORECASE | re.MULTILINE)
 # A finding starts its line with its class (AGENTS.md), after an optional
 # heading, list marker or bold: "[bloccante] x", "- **[bloccante]** x",
 # "1. [facoltativa] x". A class named inside a sentence ("nessuna
@@ -89,6 +94,29 @@ class Catena:
                 return c
         return None
 
+    def smistamento(self, agente: str, autore: str, dopo: str = "") -> Optional[dict]:
+        """The triage report of ``agente``, in the pull request or in the issue."""
+        for c in self._recenti():
+            m = TRIAGE.search(c.get("body") or "")
+            if (m and m.group(1).lower() == agente and c.get("created_at", "") >= dopo
+                    and (c.get("user") or {}).get("login") == autore):
+                return c
+        return None
+
+    def arresto(self, autore: str, dopo: str = "") -> Optional[dict]:
+        """The comment where the executor stopped on at least one [decisione]."""
+        for c in self._recenti():
+            body = c.get("body") or ""
+            if ((c.get("user") or {}).get("login") == autore and c.get("created_at", "") >= dopo
+                    and not protocollo.leggi(body) and not TRIAGE.search(body) and not REVIEW.search(body)
+                    and conta_classi(body)["decisione"]):
+                return c
+        return None
+
+    def _recenti(self) -> list:
+        return sorted(self.commenti_issue + self.commenti_pr,
+                      key=lambda c: (c.get("created_at", ""), c.get("id", 0)), reverse=True)
+
     def in_decisione(self) -> bool:
         return "decisione" in self.etichette or "decisione" in self.etichette_pr
 
@@ -142,6 +170,15 @@ def _commenti_delle_unite(gh: GitHub, repo: str, issue: int, autore: str) -> lis
             if f"{repo}#{issue}" in _catene(comments, autore):
                 out += comments
     return out
+
+
+def smistamenti_fatti(gh: GitHub, ch: "Catena", autore: str) -> set:
+    """The kinds of triage the chain already had, "arresto" and "revisione",
+    also in the corrections it wrote and already merged."""
+    markers = ch.marcatori + [
+        m for m in protocollo.dai_commenti(_commenti_delle_unite(gh, ch.repo, ch.issue, autore), autore)
+        if m.catena == f"{ch.repo}#{ch.issue}"]
+    return {"revisione" if m.giro else "arresto" for m in markers if m.ruolo == "smistamento"}
 
 
 def pr_della_issue(gh: GitHub, repo: str, issue: int, autore: str,

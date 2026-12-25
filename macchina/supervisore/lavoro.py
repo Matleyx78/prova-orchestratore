@@ -11,6 +11,9 @@ The event (client_payload, at most 10 top-level keys) is:
 ``dopo`` is the pull request whose merge starts the issue ("Avvia dopo il
 merge"): a chain already started once starts again, once per merge.
 
+A "smistamento" of round 0 is about a stop of the executor and goes to the
+reviewer; from round 1 it is about that review and goes to the executor.
+
 Order of writes, so that a crash anywhere can be repeated without doubles:
 the next job is sent first (its id makes it idempotent), the marker last.
 """
@@ -99,6 +102,8 @@ def _valida(ev: dict) -> None:
         raise Rifiuto("issue e giro devono essere numeri")
     if ev["ruolo"] in RUOLI_SU_PR and not ev.get("pr"):
         raise Rifiuto(f"il ruolo {ev['ruolo']} richiede la pull request")
+    if ev["ruolo"] == "smistamento" and ev["giro"] and not ev.get("pr"):
+        raise Rifiuto("lo smistamento di una revisione richiede la pull request")
     if not isinstance((ev.get("opzioni") or {}).get("dopo") or 0, int):
         raise Rifiuto("dopo deve essere il numero di una pull request")
     if len(ev) > 10:
@@ -166,7 +171,7 @@ def esegui(amb: Ambiente, ev: dict) -> str:
 
         if ch.esecutore is None:
             raise Rifiuto(f"#{issue} non ha una sola etichetta agente:")
-        atteso = ch.esecutore if ruolo in RUOLI_ESECUTORE else ch.revisore
+        atteso = ch.esecutore if ruolo in RUOLI_ESECUTORE or (ruolo == "smistamento" and giro) else ch.revisore
         if ruolo != "ripresa" and agente != atteso:
             raise Rifiuto(f"{ruolo} spetta a {atteso}, non a {agente}")
 
@@ -194,6 +199,11 @@ def esegui(amb: Ambiente, ev: dict) -> str:
             richiesta = configurazione.Scelta(opz.get("modello", ""), opz.get("impegno", ""),
                                               "escalation" if opz.get("escalation") else "evento")
         scelta = amb.modelli.scegli(agente, tabella, fascia, richiesta)
+        # Read before the marker: a read that fails after it would leave the
+        # job "avviato", and «Salute» would wait for the limit of the role.
+        smistamento = ""
+        if rcfg.get("smistamento") and ruolo != "smistamento":
+            smistamento = "attivo" if _tipo_smistamento(amb, ch, ruolo, giro, agente) else "finito"
 
         pr = ch.pr
         if ruolo in RUOLI_SU_PR and (not pr or pr["number"] != ev["pr"]):
@@ -230,7 +240,9 @@ def esegui(amb: Ambiente, ev: dict) -> str:
                 agente=agente.capitalize(), sha=ev.get("sha") or sha_inizio or "",
                 motivo=ev.get("motivo", ""), massimo=amb.cfg["limiti"]["correzioni_ci_massime"],
                 preverifica=rcfg["preverifica"], modello=scelta.modello, impegno=scelta.impegno,
-                descrizione=(pr or {}).get("body") or "")
+                descrizione=(pr or {}).get("body") or "", smistamento=smistamento,
+                diretto=bool(rcfg.get("caso_diretto")) and not ch.correzione,
+                esecutore=ch.esecutore.capitalize())
             lav = agenti.Lavoro(
                 agente=agente, repo=repo,
                 clone=str(catene_dir / agente / f"{repo.replace('/', '__')}-{issue}"),
@@ -281,6 +293,41 @@ def _aspetta_puntatore(amb: Ambiente, ev: dict, ch: catena_mod.Catena, job_id: s
            "aspetta il puntatore, nessun agente avviato",
            motivi + ["Parte da solo al primo controllo «Salute» dopo che la condizione è soddisfatta."], prec)
     return f"{job_id}: aspetta il puntatore ({'; '.join(motivi)})"
+
+
+def _id_dopo_smistamento(issue: int) -> str:
+    return f"{issue}-esecuzione-dopo-smistamento"
+
+
+def _tipo_smistamento(amb: Ambiente, ch: catena_mod.Catena, ruolo: str, giro: int,
+                      agente: str) -> Optional[str]:
+    """The triage that a [decisione] of this job would get, or None when it goes
+    to the owner: at most one per kind and chain, none at round 3, where a new
+    [bloccante] stops the chain anyway."""
+    if not amb.repo_cfg(ch.repo).get("smistamento"):
+        return None
+    if ruolo == "revisione":
+        kind = "revisione" if giro < 3 else None
+    else:
+        kind = "arresto" if ruolo in RUOLI_ESECUTORE and agente == ch.esecutore else None
+    if kind and kind in catena_mod.smistamenti_fatti(amb.gh, ch, amb.autore):
+        return None
+    return kind
+
+
+def _riga_ripresa(ch: catena_mod.Catena) -> str:
+    return (f"Per riprendere scrivi **nella issue #{ch.issue}**, con @ davanti: "
+            f"`{ch.esecutore} Decisione del responsabile: …`")
+
+
+def _al_responsabile(amb: Ambiente, ch: catena_mod.Catena, marker: protocollo.Marcatore, prec,
+                     righe: list, titolo: str) -> None:
+    """Points still open after the triage, or that cannot have one."""
+    for n in {ch.issue, ch.numero_pr} - {None}:
+        amb.gh.aggiungi_etichetta(ch.repo, n, "decisione")
+    scrivi(amb, ch.numero_pr or ch.issue, ch.repo, marker.con(stato="concluso", pr=ch.numero_pr), titolo,
+           righe + [_riga_ripresa(ch)], prec)
+    amb.notifica("Serve una decisione", f"{ch.repo}#{ch.numero_pr or ch.issue}")
 
 
 RIPRESA = re.compile(r"^\s*\**\s*Ripresa dopo la decisione", re.MULTILINE)
@@ -387,10 +434,29 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
     if lettura.errori:
         righe.append("errori: " + " / ".join(e[:120] for e in lettura.errori[:3]))
 
-    if ch.in_decisione() or stato_agente == "decisione":
-        if not ch.in_decisione():
+    smista = amb.repo_cfg(repo).get("smistamento")
+    if stato_agente == "decisione" and not ch.in_decisione():
+        if smista and ruolo in RUOLI_ESECUTORE and agente == ch.esecutore:
+            if ch.arresto(amb.autore, dal) is None:
+                return _incompleto(amb, ev, ch, marker, prec, scelta, righe,
+                                   "esito «decisione» senza etichetta né commento con una [decisione]")
+            if _tipo_smistamento(amb, ch, ruolo, giro, agente) is None:
+                _al_responsabile(amb, ch, marker, prec, righe,
+                                 f"{ruolo} fermo di nuovo su una [decisione]: tocca al responsabile")
+                return f"{marker.id}: decisione, smistamento già fatto"
+            amb.manda(evento(repo, issue, ch.numero_pr, "smistamento", 0, ch.revisore,
+                             ch.pr["head"]["sha"] if ch.pr else None, f"{ruolo} fermo su una [decisione]"))
+            guasti.punto("prima-transizione")
+            scrivi(amb, ch.numero_pr or issue, repo, marker.con(stato="concluso", pr=ch.numero_pr),
+                   f"{ruolo} fermo su una [decisione]: smistamento a {ch.revisore}", righe, prec)
+            return f"{marker.id}: smistamento a {ch.revisore}"
+        if not (smista and ruolo in ("revisione", "smistamento")):
             return _incompleto(amb, ev, ch, marker, prec, scelta, righe,
                                "esito «decisione» senza etichetta `decisione`")
+    if ch.in_decisione():
+        if ruolo == "smistamento":
+            # The executor resumes, also when the reviewer wrote the report.
+            righe.append(_riga_ripresa(ch))
         scrivi(amb, ch.numero_pr or issue, repo, marker.con(stato="concluso", pr=ch.numero_pr),
                f"{ruolo} fermo per una decisione del responsabile", righe, prec)
         return f"{marker.id}: decisione"
@@ -421,7 +487,31 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
                "ripresa del revisore senza [bloccante]: `pronta`", righe, prec)
         return f"{marker.id}: pronta dopo la ripresa"
 
-    if ruolo in RUOLI_ESECUTORE:
+    if ruolo == "smistamento":
+        comment = ch.smistamento(agente, amb.autore, dal)
+        counts = catena_mod.conta_classi(comment["body"]) if comment else {}
+        if not sum(counts.values()):
+            return _incompleto(amb, ev, ch, marker, prec, scelta, righe,
+                               f"nessun commento «Smistamento di {agente.capitalize()}»" if comment is None
+                               else "nello smistamento nessun punto comincia con la sua classe")
+        righe.append(f"smistamento: {counts['bloccante']} [bloccante], {counts['decisione']} [decisione], "
+                     f"{counts['facoltativa']} [facoltativa]")
+        if counts["decisione"] or stato_agente == "decisione":
+            _al_responsabile(amb, ch, marker, prec, righe, "smistamento: resta una decisione del responsabile")
+            return f"{marker.id}: decisione dopo lo smistamento"
+        if not giro:
+            # Like avvia.sh, without the pull request: the run finds it.
+            amb.manda(evento(repo, issue, None, "esecuzione", 0, ch.esecutore, None,
+                             f"Smistamento: applica le regole del commento «Smistamento di {agente.capitalize()}», e le "
+                             "[bloccante] ancora aperte dell'ultima revisione, se ce ne sono.",
+                             id=_id_dopo_smistamento(issue)))
+            guasti.punto("prima-transizione")
+            scrivi(amb, ch.numero_pr or issue, repo, marker.con(stato="concluso", pr=ch.numero_pr),
+                   f"smistamento senza [decisione]: riparte {ch.esecutore}", righe, prec)
+            return f"{marker.id}: riparte {ch.esecutore}"
+        # The executor has also corrected: the CI and the next round follow.
+
+    if ruolo in RUOLI_ESECUTORE or ruolo == "smistamento":
         if not ch.pr and "pronta" in ch.etichette and stato_agente == "finito":
             # A review of the interfaces ends with a report in the issue and no
             # pull request (docs/agenti/catena.md, "Fine del lavoro").
@@ -434,7 +524,8 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
         head = ch.pr["head"]["sha"]
         titolo = f"{ruolo} pubblicato, attendo la CI di {head[:7]}"
         if head == sha_base:
-            if ruolo != "correzioni" or stato_agente != "finito":
+            senza_commit = ruolo in ("correzioni", "smistamento") or marker.id == _id_dopo_smistamento(issue)
+            if not senza_commit or stato_agente != "finito":
                 return _incompleto(amb, ev, ch, marker, prec, scelta, righe, "nessun commit nuovo pubblicato")
             # A blocker fixed outside the code (title or description of the
             # pull request, labels) needs no commit: the same commit goes back
@@ -458,6 +549,16 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
         counts = catena_mod.conta_classi(comment["body"])
         righe.append(f"verbale: {counts['bloccante']} [bloccante], {counts['decisione']} [decisione], "
                      f"{counts['facoltativa']} [facoltativa]")
+        if stato_agente == "decisione" and not counts["decisione"] and not (counts["bloccante"] and giro >= 3):
+            return _incompleto(amb, ev, ch, marker, prec, scelta, righe,
+                               "esito «decisione» senza etichetta né segnalazione [decisione]")
+        if counts["decisione"] and _tipo_smistamento(amb, ch, ruolo, giro, agente):
+            amb.manda(evento(repo, issue, ch.numero_pr, "smistamento", giro, ch.esecutore,
+                             ch.pr["head"]["sha"], f"giro {giro}: {counts['decisione']} [decisione]"))
+            guasti.punto("prima-transizione")
+            scrivi(amb, ch.numero_pr, repo, marker.con(stato="concluso"),
+                   f"revisione giro {giro}: smistamento a {ch.esecutore}", righe, prec)
+            return f"{marker.id}: smistamento a {ch.esecutore}"
         if counts["decisione"] or (counts["bloccante"] and giro >= 3):
             if not ch.in_decisione():
                 amb.gh.aggiungi_etichetta(repo, issue, "decisione")
@@ -492,9 +593,21 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
         return f"{marker.id}: pronta"
 
     if ruolo == "analisi":
-        if ch.analisi(agente, inizio_iso) is None:
+        comment = ch.analisi(agente, inizio_iso)
+        if comment is None:
             return _incompleto(amb, ev, ch, marker, prec, scelta, righe,
                                f"nessun commento «Analisi di {agente.capitalize()}»")
+        if (amb.repo_cfg(repo).get("caso_diretto") and not ch.correzione
+                and catena_mod.DIRETTO.search(comment["body"])):
+            # One attempt only: a CI still red finds the analysis in the chain
+            # and stops (ci.py).
+            k = int(amb.cfg["limiti"]["correzioni_ci_massime"]) + 1
+            amb.manda(evento(repo, issue, ch.numero_pr, "correzioni-ci", k, ch.esecutore,
+                             ch.pr["head"]["sha"], f"applica l'analisi di {agente.capitalize()}"))
+            guasti.punto("prima-transizione")
+            scrivi(amb, ch.numero_pr, repo, marker.con(stato="concluso"),
+                   f"analisi scritta, caso diretto: ultima correzione a {ch.esecutore}", righe, prec)
+            return f"{marker.id}: caso diretto, correzione {k}"
         _ferma(amb, ch, marker.id, ruolo, giro, agente, t, ch.pr["head"]["sha"], prec,
                "la CI non passa: l'analisi è scritta, decide il responsabile", righe)
         return f"{marker.id}: analisi scritta"

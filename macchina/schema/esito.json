@@ -6,7 +6,7 @@
     "stato": {
       "type": "string",
       "enum": ["finito", "decisione", "incompleto", "errore"],
-      "description": "finito: work done and published; decisione: stopped for a decision of the owner (label decisione set); incompleto: could not finish; errore: could not start or run."
+      "description": "finito: work done and published; decisione: stopped on a decision, with or without the label decisione as the job message says; incompleto: could not finish; errore: could not start or run."
     },
     "pr": {
       "type": ["integer", "null"],

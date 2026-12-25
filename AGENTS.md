@@ -35,7 +35,8 @@ differenze, e tutto il resto di questo file resta uguale:
   `git push` esegui la pre-verifica che il messaggio indica, e pubblica solo se
   passa (salvo che tocchi solo documenti o casi di riferimento);
 - presa in carico, etichette, verbali e «Fermarsi per una decisione» come
-  sempre;
+  sempre, salvo quando il messaggio dice **smistamento attivo**: allora vale
+  «Smistamento»;
 - alla fine rispondi **solo** con l'esito strutturato (JSON) che il messaggio
   chiede, con lo SHA completo dell'ultimo commit pubblicato.
 
@@ -210,6 +211,41 @@ Allora:
    del responsabile: vedi la pull request #<numero>»;
 4. togli `AA-Presa in carico` e termina, senza aspettare la CI.
 
+## Smistamento
+
+Vale solo se ti ha avviato la macchina e il messaggio lo dice. Prima di
+arrivare al responsabile, una [decisione] la controlla l'altro agente contro le
+regole che esistono già: la issue, la scheda, questo file e
+[docs/REGOLE.md](docs/REGOLE.md).
+
+**Chi si ferma** (l'esecutore su un'informazione che manca, o il revisore con
+una segnalazione [decisione]) scrive il suo commento con ogni punto su una riga
+che comincia con **[decisione]**, **non** mette l'etichetta `decisione`, toglie
+`AA-Presa in carico` e termina con esito «decisione». Un caso sbagliato, un
+buco del contratto e il giro 3 vanno invece diretti: «Fermarsi per una
+decisione», con l'etichetta.
+
+**Chi smista** prende in carico e lascia **un solo** commento che comincia con
+«Smistamento di <nome dell'agente>», con ogni punto su una riga che comincia
+con la sua classe:
+
+- **[bloccante]** se una regola esistente lo decide: cita la regola e scrivi
+  l'esempio risolto;
+- **[decisione]** se nessuna regola lo decide;
+- **[facoltativa]** se non c'è niente da cambiare.
+
+Poi, in quest'ordine:
+
+- resta almeno una [decisione]: «Fermarsi per una decisione», punti 1–4, con
+  il tuo commento come quello del punto 2. La riga da copiare porta il nome
+  dell'**esecutore**, chiunque tu sia;
+- altrimenti, **se sei l'esecutore**: correggi subito le [bloccante] nate dallo
+  smistamento e quelle del giro, come in «Correzioni (esecutore)»;
+- altrimenti, **se sei il revisore**: non cambi file e non fai commit.
+  L'esecutore lo fa ripartire la macchina.
+
+Togli `AA-Presa in carico` e termina.
+
 ## Ripresa dopo una decisione
 
 Il responsabile riprende con un commento nella issue che comincia con
@@ -218,7 +254,8 @@ request, lavori lì: la issue è solo il posto da cui riparti. Prendi in carico,
 dalla issue e dalla pull request, e poi:
 
 - **se eri l'esecutore**: continua il lavoro applicando la decisione, fino al
-  passaggio in revisione (o a una nuova decisione);
+  passaggio in revisione (o a una nuova decisione). Se c'è stato uno
+  smistamento, applica anche le sue [bloccante] e quelle del giro;
 - **se eri il revisore**: scrivi **un solo** commento che comincia con «Ripresa
   dopo la decisione (giro N)», dove N è il giro che si era fermato (senza
   scrivere «Giro di revisione:»: non è un giro nuovo), con ogni modifica che la
@@ -263,6 +300,13 @@ Prendi in carico, leggi gli errori della CI e il codice, lascia **un solo
 commento** che comincia con «Analisi di <nome dell'agente>» con la causa
 probabile e la correzione che suggerisci, togli l'etichetta e fermati. Non
 fare commit.
+
+**Caso diretto** (solo se ti ha avviato la macchina e il messaggio lo dice). Se
+causa e correzione stanno solo nei file del pacchetto, non cambiano una scheda,
+una regola, il contratto o un caso di riferimento, e la strada è **una sola**,
+scrivi nel commento anche una riga che comincia con «Caso diretto:» e il
+motivo: l'esecutore applica l'analisi, per un tentativo. Altrimenti non
+scrivere quella riga: decide il responsabile.
 
 ## Correzioni (esecutore)
 

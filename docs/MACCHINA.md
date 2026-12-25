@@ -312,9 +312,31 @@ solid-space, e questi adattamenti del supervisore:
 - se la descrizione chiede un verbale («Revisione della correzione: da fare»,
   «Revisione del contratto: da fare»), il revisore lo scrive nella forma che
   `unisci.py` riconosce;
-- da fare: smistamento delle [decisione].
+- **smistamento** (`smistamento = true`): una [decisione] va prima all'altro
+  agente, che trasforma in [bloccante] ciò che una regola esistente decide. Se
+  si ferma l'esecutore smista il revisore, e poi l'esecutore riparte
+  (`N-esecuzione-dopo-smistamento`); se la [decisione] è di una revisione smista
+  l'esecutore, che corregge nella stessa sessione e torna in revisione. Se ne
+  resta una, la catena prende `decisione` e aspetta il responsabile. Al massimo
+  uno smistamento per una fermata e uno in revisione per catena, nessuno al
+  giro 3: poi si va diretti al responsabile. Chi si ferma con l'etichetta
+  `decisione` (un caso sbagliato, il contratto) ci va subito;
+- **caso diretto** (`caso_diretto = true`): se l'analisi della CI rossa ha una
+  riga «Caso diretto: …», l'esecutore ha un tentativo in più
+  (`correzioni-ci` numero 4); se la CI resta rossa la catena si ferma.
 
-Le due chiavi si scrivono nella voce del repository in `macchina.toml`.
+Le quattro chiavi si scrivono nella voce del repository in `macchina.toml`. Per
+spegnere lo smistamento o il caso diretto senza cambiare il codice:
+`smistamento = false` o `caso_diretto = false` nella stessa voce di
+`/etc/macchina/macchina.toml`. Tornare a un codice **precedente** allo
+smistamento va fatto solo quando nessuna issue aperta ha un marcatore
+`ruolo=smistamento`: quel codice non lo conosce, e «Salute» si ferma con un
+errore. Il ruolo non ha bisogno di niente nel repository privato.
+
+Prova dal vivo: `scripts/apri-prove.sh prove/macchina/smistamento` apre [P88]
+(una regola di `docs/REGOLE.md` decide: deve arrivare a `pronta` da sola) e
+[P89] (nessuna regola decide: deve fermarsi con `decisione` dopo lo
+smistamento, e riprendere con la risposta del responsabile).
 
 I punti da preparare:
 
