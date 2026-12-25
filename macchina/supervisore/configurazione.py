@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import pathlib
+import re
 import tomllib
 from typing import Any, Optional
 
@@ -11,6 +12,10 @@ CODICE = pathlib.Path(__file__).resolve().parent.parent
 LOCALE = pathlib.Path("/etc/macchina/macchina.toml")
 
 _EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"]
+
+
+# The effort that the plan gives to an issue (Tecnigrafo, scripts/apri-tappa.sh).
+IMPEGNO = re.compile(r"\*\*Impegno:\*\*[ \t]*(molto alto|massimo|basso|medio|alto)\b", re.IGNORECASE)
 
 
 class ErroreConfigurazione(ValueError):
@@ -63,6 +68,14 @@ class Modelli:
             if label in etichette:
                 return band
         return None
+
+    def fascia_della_issue(self, etichette: set[str], testo: str) -> Optional[str]:
+        """The band of an issue: the effort the plan wrote in it, when there is
+        one, otherwise the difficulty label. The effort only chooses the band:
+        what a band means for each agent stays in modelli.toml."""
+        m = IMPEGNO.search(testo or "")
+        band = self._data.get("impegni", {}).get(m.group(1).lower()) if m else None
+        return band or self.fascia_da_etichette(etichette)
 
     def scegli(self, agente: str, ruolo: str, fascia: Optional[str],
                richiesta: Optional[Scelta] = None) -> Scelta:

@@ -66,11 +66,23 @@ def _una(amb: Ambiente, repo: str, issue: int, number: int, sha: str, rcfg: dict
         return f"#{number}: lavoro successivo già partito"
 
     runs = list(amb.gh.pages(f"/repos/{repo}/commits/{sha}/check-runs"))
-    res = verde.valuta(sha, runs, rcfg["controlli_attesi"], ev.get("annotazioni") or [])
+    res = verde.valuta(sha, runs, rcfg["controlli_attesi"], ev.get("annotazioni") or [],
+                       rcfg.get("controlli_ignorati") or [])
     if res.stato in ("in-corso", "mancante"):
         return f"#{number}: CI {res.stato} ({', '.join(res.mancanti) or 'in corso'})"
 
     giri = ch.giri_fatti()
+    if res.stato == "verde" and ch.etichette & set(rcfg.get("senza_revisione") or []):
+        # The owner reviews these, not the other agent (in Tecnigrafo the
+        # references: docs/agenti/catena.md, "Fine del lavoro").
+        if ch.in_decisione() or "ferma" in ch.etichette | ch.etichette_pr:
+            return f"#{number}: verde, ma la catena aspetta il responsabile"
+        amb.gh.aggiungi_etichetta(repo, number, "pronta")
+        guasti.punto("prima-transizione")
+        scrivi(amb, number, repo, waiting.con(stato="concluso"),
+               f"CI verde su {sha[:7]}: `pronta`, senza revisione di un agente", [], waiting)
+        amb.notifica("PR pronta", f"{repo}#{number} (issue #{issue})")
+        return f"#{number}: verde, pronta senza revisione"
     if res.stato == "verde":
         nxt_giro = giri + 1
         amb.manda(evento(repo, issue, number, "revisione", nxt_giro, ch.revisore, sha,

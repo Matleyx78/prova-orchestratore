@@ -171,12 +171,14 @@ def esegui(amb: Ambiente, ev: dict) -> str:
             amb.notifica("Disco quasi pieno", f"{catene_dir}: il lavoro {job_id} aspetta")
             return f"{job_id}: spazio insufficiente, in attesa"
 
-        fascia = amb.modelli.fascia_da_etichette(ch.etichette)
+        fascia = amb.modelli.fascia_della_issue(ch.etichette, ch.testo)
+        # The references have a row of their own in modelli.toml.
+        tabella = "riferimenti" if ruolo == "esecuzione" and "riferimenti" in ch.etichette else ruolo
         richiesta = None
         if opz.get("impegno") or opz.get("modello"):
             richiesta = configurazione.Scelta(opz.get("modello", ""), opz.get("impegno", ""),
                                               "escalation" if opz.get("escalation") else "evento")
-        scelta = amb.modelli.scegli(agente, ruolo, fascia, richiesta)
+        scelta = amb.modelli.scegli(agente, tabella, fascia, richiesta)
 
         pr = ch.pr
         if ruolo in RUOLI_SU_PR and (not pr or pr["number"] != ev["pr"]):

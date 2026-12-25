@@ -118,6 +118,15 @@ class VerdeTest(unittest.TestCase):
         self.assertEqual(verde.valuta("a", [self.run_("test")], ["test", "sep"]).stato, "mancante")
         self.assertEqual(verde.valuta("a", [self.run_("test", "in_progress", None)], ["test"]).stato, "in-corso")
 
+    def test_controlli_ignorati(self) -> None:
+        # Tecnigrafo: the merge command leaves its job on the head commit, red
+        # after a refusal and running while it waits.
+        test = self.run_("test")
+        for run in (self.run_("unisci", concl="failure"), self.run_("unisci", "in_progress", None)):
+            self.assertNotEqual(verde.valuta("a", [test, run], ["test"]).stato, "verde")
+            self.assertEqual(verde.valuta("a", [test, run], ["test"], ignorati=["unisci"]).stato, "verde")
+        self.assertEqual(verde.valuta("a", [self.run_("unisci")], [], ignorati=["unisci"]).stato, "mancante")
+
     def test_infrastruttura(self) -> None:
         res = verde.valuta("a", [self.run_("test", concl="cancelled")], ["test"])
         self.assertTrue(res.infrastruttura)
@@ -219,6 +228,15 @@ class ModelliTest(unittest.TestCase):
         self.assertEqual(self.m.scegli("codex", "esecuzione", "media").impegno, "high")
         self.assertEqual(self.m.scegli("claude", "revisione", None).impegno, "high")
         self.assertEqual(self.m.scegli("codex", "correzioni-ci", None).modello, "gpt-6.2-sol")
+
+    def test_fascia_della_issue(self) -> None:
+        riga = "**Difficoltà:** media · **Modello:** medio · **Impegno:** "
+        for testo, fascia in ((riga + "alto", "forte"), (riga + "basso", "leggera"),
+                              (riga + "medio", "media"), (riga + "molto alto", "forte"),
+                              (riga + "da decidere", "media"), ("", "media")):
+            with self.subTest(testo=testo):
+                self.assertEqual(self.m.fascia_della_issue({"media", "pacchetto"}, testo), fascia)
+        self.assertIsNone(self.m.fascia_della_issue({"pacchetto"}, ""))
 
     def test_rifiuti(self) -> None:
         with self.assertRaises(configurazione.ErroreConfigurazione):
@@ -379,6 +397,58 @@ class CatenaTest(Base):
         self.gh.controlli(REPO, sha, ("test", "completed", "success"),
                           ("Separazione dei riferimenti", "completed", "success"),
                           ("Puntatore del sottomodulo", "completed", "success"))
+
+    def _riferimenti(self) -> None:
+        """A chain of references whose execution waits for the CI of a…"""
+        rcfg = dict(self.amb.cfg["repository"][REPO], senza_revisione=["riferimenti"])
+        self.amb.cfg["repository"] = dict(self.amb.cfg["repository"], **{REPO: rcfg})
+        self.gh.nuova_issue(REPO, 10, ["agente:claude", "riferimenti", "media"], "[R20] prova")
+
+        def esegue(let, lav):
+            self.gh.nuova_pr(REPO, 20, 10, "a" * 40)
+            let.esito = {"stato": "finito", "pr": 20, "sha": "a" * 40}
+        self.agente.azioni = [esegue]
+        self.gh.controlli(REPO, "a" * 40, ("test", "in_progress", None))
+        lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "claude"))
+
+    def test_riferimenti_pronti_senza_revisione(self) -> None:
+        self._riferimenti()
+        # The row "riferimenti" of modelli.toml, not the band of the issue.
+        self.assertEqual(self.agente.lavori[0].scelta.origine, "ruolo riferimenti")
+        ev = {"repo": REPO, "sha": "a" * 40, "pr": 20}
+        ci.gestisci(self.amb, ev)
+        self.assertNotIn("pronta", self.gh.etichette_di(REPO, 20))  # still running
+        self._verde("a" * 40)
+        self.assertIn("pronta senza revisione", ci.gestisci(self.amb, ev)[0])
+        self.assertIn("pronta", self.gh.etichette_di(REPO, 20))
+        self.assertEqual(self.marcatori(20)[-1].stato, "concluso")
+        self.assertEqual(self.eventi(), [])
+        n = len(self.gh.comments[(REPO, 20)])
+        self.assertIn("nessun lavoro in attesa", ci.gestisci(self.amb, ev)[0])
+        self.assertEqual(len(self.gh.comments[(REPO, 20)]), n)
+
+    def test_riferimenti_rossi_o_fermi_non_sono_pronti(self) -> None:
+        self._riferimenti()
+        ev = {"repo": REPO, "sha": "a" * 40, "pr": 20}
+        self._verde("a" * 40)
+        self.gh.aggiungi_etichetta(REPO, 10, "decisione")
+        self.assertIn("aspetta il responsabile", ci.gestisci(self.amb, ev)[0])
+        self.gh.togli_etichetta(REPO, 10, "decisione")
+        self.gh.controlli(REPO, "a" * 40, ("test", "completed", "failure"),
+                          ("Separazione dei riferimenti", "completed", "success"),
+                          ("Puntatore del sottomodulo", "completed", "success"))
+        ci.gestisci(self.amb, ev)
+        self.assertNotIn("pronta", self.gh.etichette_di(REPO, 20))
+        [nxt] = self.eventi()
+        self.assertEqual((nxt["ruolo"], nxt["agente"]), ("correzioni-ci", "claude"))
+
+    def test_senza_configurazione_i_riferimenti_si_rivedono(self) -> None:
+        self._riferimenti()
+        del self.amb.cfg["repository"][REPO]["senza_revisione"]
+        self._verde("a" * 40)
+        ci.gestisci(self.amb, {"repo": REPO, "sha": "a" * 40, "pr": 20})
+        [nxt] = self.eventi()
+        self.assertEqual((nxt["ruolo"], nxt["agente"]), ("revisione", "codex"))
 
     def test_correzioni_senza_commit_tornano_in_revisione(self) -> None:
         # F3, night 1 (#87): the only blocker was the title of the pull
