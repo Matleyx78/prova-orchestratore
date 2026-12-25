@@ -44,6 +44,9 @@ LIMITI_MACCHINA = {"avviato": 180, "attesa-ci": 120, "in-coda": 24 * 60}
 FERMA_TITOLO = "Macchina ferma"
 DECIDED = re.compile(r"^\s*@\w+ Decisione del responsabile:", re.IGNORECASE)
 CLOSES = re.compile(r"(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
+# A pull request that closes no issue: the package waits for its merge.
+AVVIA = re.compile(r"^[ \t]*(?:[-*][ \t]+)?Avvia dopo il merge:[ \t]*#(\d+)[ \t\r]*$",
+                   re.IGNORECASE | re.MULTILINE)
 
 
 def call(method: str, path: str, body=None):
@@ -66,7 +69,8 @@ def main() -> int:
     handled_by_pr = set()
     for it in items:
         if "pull_request" in it:
-            handled_by_pr.update(int(n) for n in CLOSES.findall(it.get("body") or ""))
+            body = it.get("body") or ""
+            handled_by_pr.update(int(n) for n in CLOSES.findall(body) or AVVIA.findall(body))
 
     for it in items:
         number = it["number"]

@@ -5,7 +5,11 @@ The event (client_payload, at most 10 top-level keys) is:
 
     {"repo": "owner/name", "issue": 12, "pr": 34 | null, "ruolo": "revisione",
      "giro": 1, "agente": "claude", "sha": "…" | null, "motivo": "…",
-     "opzioni": {"impegno": "high", "modello": "…", "tentativo": 2, "escalation": 1}}
+     "opzioni": {"impegno": "high", "modello": "…", "tentativo": 2, "escalation": 1,
+                 "dopo": 56}}
+
+``dopo`` is the pull request whose merge starts the issue ("Avvia dopo il
+merge"): a chain already started once starts again, once per merge.
 
 Order of writes, so that a crash anywhere can be repeated without doubles:
 the next job is sent first (its id makes it idempotent), the marker last.
@@ -95,6 +99,8 @@ def _valida(ev: dict) -> None:
         raise Rifiuto("issue e giro devono essere numeri")
     if ev["ruolo"] in RUOLI_SU_PR and not ev.get("pr"):
         raise Rifiuto(f"il ruolo {ev['ruolo']} richiede la pull request")
+    if not isinstance((ev.get("opzioni") or {}).get("dopo") or 0, int):
+        raise Rifiuto("dopo deve essere il numero di una pull request")
     if len(ev) > 10:
         raise Rifiuto("client_payload con più di 10 chiavi")
 
@@ -119,7 +125,16 @@ def esegui(amb: Ambiente, ev: dict) -> str:
     job_id = id_evento(ev)
 
     with amb.stato.blocco(f"catena-{repo}-{issue}"):
-        ch = catena_mod.leggi(amb.gh, repo, issue, amb.autore, ev.get("pr"))
+        ch = catena_mod.leggi(amb.gh, repo, issue, amb.autore, ev.get("pr"), unite=True)
+        if opz.get("dopo") and ruolo == "esecuzione" and not opz.get("id") and ch.marcatori:
+            # The merge of a correction restarts the package that stopped: its
+            # first execution is over, so this one has an id of its own.
+            nuovo_id = f"{issue}-esecuzione-dopo-{opz['dopo']}"
+            last = ch.marcatori[-1]
+            if last.id != nuovo_id and last.stato in ("in-coda", "avviato", "attesa-ci"):
+                return f"{nuovo_id}: la catena sta già lavorando ({last.id}, {last.stato})"
+            opz = dict({k: v for k, v in opz.items() if k != "dopo"}, id=nuovo_id)
+            ev, job_id = dict(ev, opzioni=opz), nuovo_id
         prec = ch.ultimo(job_id)
         tentativo = int(opz.get("tentativo") or 1)
 
@@ -214,7 +229,8 @@ def esegui(amb: Ambiente, ev: dict) -> str:
                 ruolo, issue=issue, repo=repo, pr=pr["number"] if pr else "", giro=giro,
                 agente=agente.capitalize(), sha=ev.get("sha") or sha_inizio or "",
                 motivo=ev.get("motivo", ""), massimo=amb.cfg["limiti"]["correzioni_ci_massime"],
-                preverifica=rcfg["preverifica"], modello=scelta.modello, impegno=scelta.impegno)
+                preverifica=rcfg["preverifica"], modello=scelta.modello, impegno=scelta.impegno,
+                descrizione=(pr or {}).get("body") or "")
             lav = agenti.Lavoro(
                 agente=agente, repo=repo,
                 clone=str(catene_dir / agente / f"{repo.replace('/', '__')}-{issue}"),
@@ -319,9 +335,18 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
     # the marker stayed "avviato" and «Salute» sent the job again only after
     # the role limit + 30 minutes). Reads only; the chain lock stays held, and
     # the longest role (120) + 15 stays under the 180 of lavoro.yml.
+    dal = min([inizio.strftime("%Y-%m-%dT%H:%M:%SZ")] + ch0.avvii(marker.id))
+
+    def rileggi() -> catena_mod.Catena:
+        numero = ev.get("pr") or ch0.numero_pr
+        if ruolo in RUOLI_CON_PUNTATORE and not ev.get("pr"):
+            # The agent may have opened a correction instead of working on the
+            # pull request of the package, if there was one.
+            fix = catena_mod.correzione_aperta(amb.gh, repo, issue, amb.autore, dal)
+            numero = fix["number"] if fix else numero
+        return catena_mod.leggi(amb.gh, repo, issue, amb.autore, numero)
     ch = con_ripetizioni(
-        lambda: catena_mod.leggi(amb.gh, repo, issue, amb.autore, ev.get("pr") or ch0.numero_pr),
-        float(amb.cfg["limiti"].get("attesa_github_minuti", 15)), amb.ora, amb.dormi)
+        rileggi, float(amb.cfg["limiti"].get("attesa_github_minuti", 15)), amb.ora, amb.dormi)
 
     # Quota and credentials suspend the agent; they are not a failed job (4.10).
     if lettura.quota:
@@ -397,6 +422,13 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
         return f"{marker.id}: pronta dopo la ripresa"
 
     if ruolo in RUOLI_ESECUTORE:
+        if not ch.pr and "pronta" in ch.etichette and stato_agente == "finito":
+            # A review of the interfaces ends with a report in the issue and no
+            # pull request (docs/agenti/catena.md, "Fine del lavoro").
+            scrivi(amb, issue, repo, marker.con(stato="concluso"),
+                   f"{ruolo} finito senza pull request: `pronta` sulla issue", righe, prec)
+            amb.notifica("Issue pronta", f"{repo}#{issue}")
+            return f"{marker.id}: pronta senza pull request"
         if not ch.pr:
             return _incompleto(amb, ev, ch, marker, prec, scelta, righe, "nessuna pull request aperta")
         head = ch.pr["head"]["sha"]
@@ -414,7 +446,7 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
         scrivi(amb, ch.numero_pr, repo, nuovo, titolo, righe, prec)
         # The CI may have finished before the marker existed: look now (4.7).
         from . import ci
-        ci.gestisci(amb, {"repo": repo, "sha": head, "pr": ch.numero_pr, "evento": "dopo-il-lavoro"},
+        ci.gestisci(amb, {"repo": repo, "issue": issue, "sha": head, "pr": ch.numero_pr, "evento": "dopo-il-lavoro"},
                     bloccato=True)
         return f"{marker.id}: attesa CI {head[:7]}"
 

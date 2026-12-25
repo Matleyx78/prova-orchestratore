@@ -60,7 +60,7 @@ def leggi(amb, giorni: int = 7) -> list[Voce]:
             labels = {l["name"] for l in item["labels"]}
             if not any(l.startswith("agente:") for l in labels):
                 continue
-            ch = catena_mod.leggi(amb.gh, repo, item["number"], amb.autore, aperte=aperte)
+            ch = catena_mod.leggi(amb.gh, repo, item["number"], amb.autore, aperte=aperte, unite=True)
             last = ch.ultimo()
             when = tempo_del_marcatore(ch, last) if last else None
             out.append(Voce(repo, item["number"], item.get("title", ""), labels | ch.etichette_pr,

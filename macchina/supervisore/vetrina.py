@@ -85,14 +85,16 @@ def componi(amb, voci: list[panoramica.Voce], salute: dict, runner: dict, origin
 
     decisions = [v for v in voci if "decisione" in v.etichette]
     stopped = [v for v in voci if "ferma" in v.etichette]
-    ready = [v for v in voci if "pronta" in v.catena.etichette_pr]
+    # Without a pull request: a review of the interfaces with nothing to decide.
+    ready = [v for v in voci if "pronta" in (v.catena.etichette_pr if v.pr else v.etichette)]
     lines.append("### Aspettano te")
     if not (decisions or stopped or ready):
         lines.append("Niente.")
     for title, group, hint in (
             ("Decisioni", decisions, "commento «Decisione del responsabile» nella issue"),
             ("Ferme", stopped, "commento `/riavvia` nella issue"),
-            ("Pronte da unire", ready, "")):
+            ("Pronte da unire", ready, "senza PR: verbale da leggere, issue da chiudere" if any(
+                not v.pr for v in ready) else "")):
         if group:
             refs = ", ".join(f"{_link(v)}" + (f" (PR #{v.pr})" if v.pr and title == "Pronte da unire" else "")
                              for v in group)
