@@ -10,6 +10,9 @@ class ModaTest(unittest.TestCase):
     def test_single_value(self):
         self.assertEqual(moda([5]), 5)
 
+    def test_tie_returns_smallest_value(self):
+        self.assertEqual(moda([2, 1, 1, 2]), 1)
+
     def test_empty_list_raises(self):
         with self.assertRaises(ValueError):
             moda([])
