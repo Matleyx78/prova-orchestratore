@@ -21,7 +21,7 @@ sezione 9; gemella solid-space#476). Tutto si prova qui, in
 | `scripts/passa.sh`, `scripts/avvia.sh` | con `MOTORE_CATENA=locale` mandano eventi alla macchina invece delle menzioni |
 | `.github/workflows/ci-finita.yml`, `decisione.yml` | avvisano la macchina della fine della CI e delle decisioni |
 | `.github/workflows/riavvia.yml`, `scripts/riavvia.py` | un tuo commento `/riavvia` nella issue fa ripartire una catena ferma (anche dal telefono) |
-| issue «Stato della macchina» (in `macchina-catena`) | chi lavora su cosa e da quanto, la coda, che cosa aspetta te, quota e accessi: la riscrive la macchina (`supervisore/vetrina.py`) |
+| issue «Stato della macchina» (in `macchina-catena`) | chi lavora su cosa e da quanto, la coda, che cosa aspetta te, quota e accessi: la riscrive la macchina (`supervisore/vetrina.py`). Conta, come per «Salute», le issue aggiornate negli ultimi 7 giorni, loro o la loro pull request aperta |
 | `prove/macchina/f1`, `f2`, `f3` | le issue di prova (si creano con `scripts/apri-prove.sh`) |
 | `docs/macchina/F2-GUASTI.md` | il copione delle prove di guasto |
 

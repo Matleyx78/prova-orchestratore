@@ -1,7 +1,10 @@
 """The state of every chain at a glance, read from GitHub (P1).
 
 Used by the health check and by the issue «Stato della macchina». Only open
-issues with an `agente:` label, updated in the last days, are read; the open
+issues with an `agente:` label are read, updated in the last days or worked on
+by an open pull request updated in the last days: once there is a pull request
+the machine and the agents write in it, and the issue stays as it was (the
+pilot, 26/12/2026: chains resumed after eight days were not seen). The open
 pull requests are read once per repository.
 """
 
@@ -12,6 +15,7 @@ import datetime as dt
 from typing import Optional
 
 from . import catena as catena_mod, protocollo
+from .github import ErroreGitHub
 
 
 @dataclasses.dataclass
@@ -48,15 +52,37 @@ def minuti_da(iso: Optional[str], ora: dt.datetime) -> Optional[int]:
     return int((ora - t).total_seconds() // 60)
 
 
+def _issue_recenti(amb, repo: str, aperte: list, since: str) -> list[dict]:
+    """The open issues updated after ``since``, or with an open pull request
+    updated after it."""
+    items = [i for i in amb.gh.pages(f"/repos/{repo}/issues?state=open&since={since}")
+             if "pull_request" not in i]
+    seen = {i["number"] for i in items}
+    for pr in aperte:
+        if pr["updated_at"] < since:
+            continue
+        for number in catena_mod.issue_della_pr(pr):
+            if number in seen:
+                continue
+            seen.add(number)
+            try:
+                item = amb.gh.call("GET", f"/repos/{repo}/issues/{number}")
+            except ErroreGitHub as exc:
+                if exc.status != 404:
+                    raise
+                continue  # a number that is not an issue, written in a description
+            if item["state"] == "open" and "pull_request" not in item:
+                items.append(item)
+    return items
+
+
 def leggi(amb, giorni: int = 7) -> list[Voce]:
     ora = amb.ora()
     since = (ora - dt.timedelta(days=giorni)).strftime("%Y-%m-%dT%H:%M:%SZ")
     out: list[Voce] = []
     for repo in amb.cfg["repository"]:
         aperte = list(amb.gh.pages(f"/repos/{repo}/pulls?state=open"))
-        for item in amb.gh.pages(f"/repos/{repo}/issues?state=open&since={since}"):
-            if "pull_request" in item:
-                continue
+        for item in _issue_recenti(amb, repo, aperte, since):
             labels = {l["name"] for l in item["labels"]}
             if not any(l.startswith("agente:") for l in labels):
                 continue
