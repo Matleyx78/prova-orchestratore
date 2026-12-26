@@ -7,7 +7,7 @@ import importlib.util
 import pathlib
 import unittest
 
-from supervisore import protocollo, vetrina
+from supervisore import panoramica, protocollo, salute, vetrina
 from tests.test_supervisore import REPO, Base
 
 PRIVATO = "Matleyx78/macchina-catena"
@@ -58,6 +58,68 @@ class VetrinaTest(Base):
         self.assertEqual(vetrina.durata(5), "5 min")
         self.assertEqual(vetrina.durata(125), "2 h 5 min")
         self.assertEqual(vetrina.durata(60 * 72), "3 giorni")
+
+
+class IssueFermaDaGiorniTest(Base):
+    """A chain resumed on an old pull request: the machine writes there, and
+    for GitHub the issue has not been updated for days (tecnigrafo#1216)."""
+
+    A = "a" * 40
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.gh.nuova_pr(REPO, 20, 10, self.A)
+        self._vecchia(10)
+
+    def _vecchia(self, n: int) -> None:
+        self.gh.issues[(REPO, n)]["updated_at"] = "2026-12-11T10:00:00Z"
+
+    def _marcatore(self, **kw) -> None:
+        self.gh.commento_di(REPO, 20, marker(**{**dict(
+            id="10-revisione-g3", pr=20, ruolo="revisione", giro=3, agente="claude", sha=self.A), **kw}).testo())
+
+    def _lette(self) -> list[int]:
+        return [v.issue for v in panoramica.leggi(self.amb)]
+
+    def test_si_vede_chi_lavora(self) -> None:
+        self._marcatore()
+        vetrina.aggiorna(self.amb, {}, "prova")
+        [issue] = [i for k, i in self.gh.issues.items() if k[0] == PRIVATO]
+        self.assertIn("revisione giro 3 (PR #20) | claude", issue["body"])
+
+    def test_salute_rimanda_un_lavoro_caduto(self) -> None:
+        self._marcatore()
+        self.amb.ora = lambda: dt.datetime(2026, 12, 20, 3, 0, tzinfo=dt.timezone.utc)
+        rep = salute.controlla(self.amb, cred=None)
+        self.assertIn("10-revisione-g3 rimandato", rep["azioni"][0])
+        [ev] = self.eventi()
+        self.assertEqual((ev["issue"], ev["pr"], ev["ruolo"], ev["giro"]), (10, 20, "revisione", 3))
+
+    def test_salute_ricontrolla_la_ci(self) -> None:
+        self._marcatore(id="10-correzioni-g1", ruolo="correzioni", giro=1, agente="codex", stato="attesa-ci")
+        self.gh.controlli(REPO, self.A, *((n, "completed", "success") for n in
+                                          self.amb.cfg["repository"][REPO]["controlli_attesi"]))
+        self.amb.ora = lambda: dt.datetime(2026, 12, 20, 1, 0, tzinfo=dt.timezone.utc)
+        rep = salute.controlla(self.amb, cred=None)
+        self.assertIn("verde, revisione 1", rep["azioni"][0])
+
+    def test_una_volta_sola(self) -> None:
+        self.assertEqual(self._lette(), [10])
+        self.gh.commento_di(REPO, 10, "nota")
+        self.assertEqual(self._lette(), [10])
+
+    def test_ferma_da_giorni_anche_la_pr(self) -> None:
+        self._vecchia(20)
+        self.assertEqual(self._lette(), [])
+
+    def test_numeri_che_non_sono_issue_aperte(self) -> None:
+        # Closed, a pull request, not there: the others are read all the same.
+        self.gh.nuova_issue(REPO, 11, ["agente:codex"])
+        self._vecchia(11)
+        self.gh.issues[(REPO, 11)]["state"] = "closed"
+        for pr, n in ((21, 11), (22, 20), (23, 999)):
+            self.gh.nuova_pr(REPO, pr, n, "b" * 40)
+        self.assertEqual(self._lette(), [10])
 
 
 def _riavvia():

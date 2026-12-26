@@ -52,6 +52,9 @@ class FintoGitHub:
         c = {"id": next(self._ids), "body": body, "user": {"login": login or self.autore},
              "created_at": self.now()}
         self.comments.setdefault((repo, n), []).append(c)
+        if (repo, n) in self.issues:
+            # As on GitHub: a comment in the pull request does not touch the issue.
+            self.issues[(repo, n)]["updated_at"] = c["created_at"]
         return c
 
     def controlli(self, repo: str, sha: str, *runs: tuple[str, str, str]) -> None:
@@ -149,9 +152,10 @@ class FintoGitHub:
         if m:
             return iter([i for (r, _), i in self.issues.items() if r == m.group(1) and "head" in i
                          and i["state"] == m.group(2)])
-        m = re.match(r"/repos/([^/]+/[^/]+)/issues\?state=open", path)
+        m = re.match(r"/repos/([^/]+/[^/]+)/issues\?state=open(?:&since=(\S+))?$", path)
         if m:
-            return iter([i for (r, _), i in self.issues.items() if r == m.group(1)])
+            return iter([i for (r, _), i in self.issues.items() if r == m.group(1)
+                         and i["state"] == "open" and i["updated_at"] >= (m.group(2) or "")])
         raise AssertionError(f"lista non prevista: {path}")
 
     def commenti(self, repo: str, numero: int) -> list[dict]:
