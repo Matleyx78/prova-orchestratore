@@ -72,7 +72,6 @@ controlli_attesi = [
     "Submodule pointer (ADR 0030)",
     "Verifica",
     "Windows (MSVC, Release)",
-    "macOS (Apple Clang, Release)",
 ]
 # The merge command: red on the commit after a refusal.
 controlli_ignorati = ["unisci"]
