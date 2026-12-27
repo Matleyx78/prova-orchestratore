@@ -449,6 +449,13 @@ RIAVVIO=1 scripts/passa.sh <agente> <pr> revisione <N>         # un passaggio
 quel lavoro. Senza, un evento ripetuto non fa niente (è il comportamento
 voluto contro i doppioni).
 
+Una issue **riaperta** dopo il merge della sua pull request, per un secondo
+giro, non riparte da sola. Riparte con la riga `Avvia dopo il merge: #N` di
+un'altra pull request, con un commento «Decisione del responsabile» oppure con
+`RIAVVIO=1 scripts/avvia.sh`. La macchina cerca la fine del lavoro di prima
+nelle ultime 100 pull request chiuse: se è più vecchia, «Salute» lo crede
+interrotto e lo rimanda.
+
 ## Servire un altro repository (passo 5 di G19)
 
 La macchina è una sola; ogni repository servito ha la sua voce in
