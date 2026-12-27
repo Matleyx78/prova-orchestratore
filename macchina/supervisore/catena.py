@@ -15,8 +15,10 @@ CLOSES = re.compile(r"(?:closes|fixes|resolves)\s+#(\d+)", re.IGNORECASE)
 # sentence are a quotation.
 AVVIA = re.compile(r"^[ \t]*(?:[-*][ \t]+)?Avvia dopo il merge:[ \t]*#(\d+)[ \t\r]*$",
                    re.IGNORECASE | re.MULTILINE)
-# Closed pull requests looked at, latest first, to find a merged correction.
+# Closed pull requests looked at, latest first, to find where a job ended.
 CHIUSE_RECENTI = 100
+# The states of a job that is not over.
+APERTI = ("in-coda", "avviato", "attesa-ci")
 GIRO = re.compile(r"Giro di revisione:\s*(\d+)")
 REVIEW = re.compile(r"^\s*\**\s*Revisione di (Claude|Codex)", re.IGNORECASE | re.MULTILINE)
 ANALYSIS = re.compile(r"^\s*\**\s*Analisi di (Claude|Codex)", re.IGNORECASE | re.MULTILINE)
@@ -160,12 +162,14 @@ def correzione_aperta(gh: GitHub, repo: str, issue: int, autore: str, dal: str =
     return None
 
 
-def _commenti_delle_unite(gh: GitHub, repo: str, issue: int, autore: str) -> list:
-    """The comments of the closed corrections written by the chain."""
+def _commenti_delle_unite(gh: GitHub, repo: str, issue: int, autore: str, chiudono: bool = False) -> list:
+    """The comments of the closed corrections written by the chain and, with
+    ``chiudono``, of its closed pull requests that close the issue: an issue
+    open again after them was reopened, or they were not merged."""
     path = f"/repos/{repo}/pulls?state=closed&sort=updated&direction=desc"
     out = []
     for pr in itertools.islice(gh.pages(path), CHIUSE_RECENTI):
-        if corregge(pr, issue):
+        if corregge(pr, issue) or (chiudono and str(issue) in CLOSES.findall(pr.get("body") or "")):
             comments = gh.commenti(repo, pr["number"])
             if f"{repo}#{issue}" in _catene(comments, autore):
                 out += comments
@@ -206,7 +210,7 @@ def issue_della_pr(pr: dict) -> list[int]:
 def leggi(gh: GitHub, repo: str, issue: int, autore: str, pr: Optional[int] = None,
           aperte: Optional[list] = None, unite: bool = False) -> Catena:
     """``unite``: when the last transition is the start of a job on the issue,
-    look for its end also in the corrections already merged."""
+    look for its end also in the pull requests already closed."""
     data = gh.call("GET", f"/repos/{repo}/issues/{issue}")
     labels = {l["name"] for l in data.get("labels", [])}
     agents = [l.split(":", 1)[1] for l in labels if l.startswith("agente:")]
@@ -222,9 +226,14 @@ def leggi(gh: GitHub, repo: str, issue: int, autore: str, pr: Optional[int] = No
     markers = marcatori(c_issue + c_pr)
     if (unite and markers and markers[-1].stato == "avviato"
             and markers[-1].ruolo in ("esecuzione", "ripresa")):
-        # A job that wrote a correction started here and ended there. Once the
-        # correction is merged it would look like a job never finished.
-        markers = marcatori(c_issue + c_pr + _commenti_delle_unite(gh, repo, issue, autore))
+        # A job that opened a pull request started here and ended there. Once
+        # it is closed, a correction merged or an issue reopened, the job would
+        # look never finished (#1225 of Tecnigrafo, 27/12/2026). Nothing goes
+        # on in a closed pull request, not even the wait for its CI.
+        closed = _commenti_delle_unite(gh, repo, issue, autore, chiudono=True)
+        texts = {m.testo() for m in marcatori(closed)}
+        markers = [m.con(stato="concluso") if m.testo() in texts and m.stato in APERTI else m
+                   for m in marcatori(c_issue + c_pr + closed)]
     # A role swap would be recorded in esecutore= (R5); D11 dropped it, but
     # the field stays the source when present.
     if markers:

@@ -184,6 +184,86 @@ class CorrezioneTest(Base):
         self.assertNotIn("Verbale", testi.prompt("revisione", "Closes #10", **campi))
 
 
+
+class RiapertaTest(Base):
+    """An issue reopened after the merge of its pull request, for a second
+    round (#1225 of Tecnigrafo, 27/12/2026)."""
+
+    _verde = CorrezioneTest._verde
+    _unisci = CorrezioneTest._unisci
+    _esegui = CorrezioneTest._esegui
+
+    def _riaperta(self, stato: str, unita: bool = True) -> None:
+        """#10 done with the pull request #30, whose last transition is ``stato``."""
+        def realizza(let, lav):
+            self.gh.nuova_pr(REPO, 30, 10, "b" * 40)
+            let.esito = {"stato": "finito", "sha": "b" * 40}
+        self.gh.controlli(REPO, "b" * 40, ("test", "in_progress", None))
+        self.assertIn("attesa CI", self._esegui(realizza))
+        last = self.marcatori(30)[-1]
+        self.assertEqual((last.stato, self.marcatori(10)[-1].stato), ("attesa-ci", "avviato"))
+        if stato != "attesa-ci":
+            self.gh.commento_di(REPO, 30, last.con(stato=stato).testo())
+        if unita:
+            self._unisci(30)
+        else:
+            self.gh.issues[(REPO, 30)]["state"] = "closed"
+        self._verde("b" * 40)
+        self.amb.ora = lambda: T0 + dt.timedelta(hours=6)
+
+    def _secondo_giro(self, let, lav) -> None:
+        self.assertIsNone(lav.ramo)  # from main
+        self.gh.nuova_pr(REPO, 50, 10, "d" * 40)
+        self.gh.controlli(REPO, "d" * 40, ("test", "in_progress", None))
+        let.esito = {"stato": "finito", "sha": "d" * 40}
+
+    def test_salute_non_la_fa_ripartire(self) -> None:
+        # Also merged before the end of its CI, or closed without a merge.
+        for stato, unita in (("concluso", True), ("attesa-ci", True), ("concluso", False)):
+            with self.subTest(stato=stato, unita=unita):
+                self.setUp()
+                self._riaperta(stato, unita)
+                before = len(self.gh.comments[(REPO, 30)])
+                rep = salute.controlla(self.amb, cred=None)
+                self.assertEqual((rep["azioni"], self.eventi()), ([], []))
+                self.assertEqual(len(self.gh.comments[(REPO, 30)]), before)
+
+    def test_riparte_con_avvia_dopo_il_merge(self) -> None:
+        for stato in ("concluso", "attesa-ci"):
+            with self.subTest(stato=stato):
+                self.setUp()
+                self._riaperta(stato)
+                self.assertIn("attesa CI", self._esegui(self._secondo_giro, dopo=40))
+                self.assertEqual(self.marcatori(50)[-1].id, "10-esecuzione-dopo-40")
+                self.assertIn("già fatto", self._esegui(dopo=40))
+
+    def test_riparte_se_lo_chiede_il_responsabile(self) -> None:
+        self._riaperta("concluso")
+        self.assertIn("già fatto", self._esegui())
+        self.assertIn("attesa CI", self._esegui(self._secondo_giro, riavvio=1))
+        self.assertEqual(self.marcatori(50)[-1].tentativo, 2)
+
+    def test_salute_rimanda_il_secondo_giro_caduto(self) -> None:
+        self._riaperta("concluso")
+        self.gh.commento_di(REPO, 10, protocollo.Marcatore(
+            id="10-esecuzione-dopo-40", catena=f"{REPO}#10", ruolo="esecuzione", giro=0,
+            agente="codex", esecutore="codex", stato="avviato").testo())
+        salute.controlla(self.amb, cred=None)
+        [ev] = self.eventi()
+        self.assertEqual(ev["opzioni"]["id"], "10-esecuzione-dopo-40")
+
+    def test_salute_non_guarda_le_pr_di_altri(self) -> None:
+        # A closed pull request without a marker of the chain ends nothing.
+        self.gh.commento_di(REPO, 10, protocollo.Marcatore(
+            id="10-esecuzione-g0", catena=f"{REPO}#10", ruolo="esecuzione", giro=0,
+            agente="codex", esecutore="codex", stato="avviato").testo())
+        self.gh.nuova_pr(REPO, 30, 10, "b" * 40)
+        self._unisci(30)
+        self.amb.ora = lambda: T0 + dt.timedelta(hours=6)
+        salute.controlla(self.amb, cred=None)
+        self.assertEqual(len(self.eventi()), 1)
+
+
 class InterfacceTest(Base):
     def test_verbale_senza_pull_request(self) -> None:
         def rivede(let, lav):
