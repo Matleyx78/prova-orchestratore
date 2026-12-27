@@ -14,7 +14,8 @@ from supervisore import ci, lavoro, protocollo, salute
 from tests.test_supervisore import REPO, ROOT, T0, Base, cfg
 
 TG = "Matleyx78/tecnigrafo"
-MAC = "macOS (Apple Clang, Release)"
+# The job that finds no machine in these tests (any hosted job can).
+MAC = "Windows (MSVC, Release)"
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 
 
@@ -138,7 +139,7 @@ class SospesoTest(Base):
 
 
 class SenzaMacchinaTest(Base):
-    """GitHub cancels a job when it finds no machine for it (macOS)."""
+    """GitHub cancels a job when it finds no machine for it."""
 
     def setUp(self) -> None:
         super().setUp()
