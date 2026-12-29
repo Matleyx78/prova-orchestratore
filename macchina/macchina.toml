@@ -110,6 +110,11 @@ riprese_massime = 3
 attesa_github_minuti = 15
 # Red CI fixes before the analysis by the reviewer.
 correzioni_ci_massime = 3
+# Codex sessions at the same time (R7). They share one login file: Codex
+# 0.179.0 reads it again before renewing the login, so two sessions collide
+# only if both renew in the same second; then one fails, Codex starts stop and
+# the owner logs in again (accessi codex). 1 = one at a time, as before.
+codex_sessioni = 2
 
 [percorsi]
 catene = "/srv/catene"

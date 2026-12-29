@@ -15,6 +15,7 @@ import json
 import os
 import pathlib
 import re
+import time
 from typing import Iterator, Optional
 
 
@@ -39,9 +40,10 @@ class Stato:
         tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
         os.replace(tmp, path)
 
-    # Locks: one job per chain, one Codex session at a time (R7). GitHub's
-    # concurrency groups keep only one pending job and cancel the others, so
-    # the queue is the runner's and the exclusion is a file lock here.
+    # Locks: one job per chain, a few Codex sessions at a time (R7,
+    # limiti.codex_sessioni). GitHub's concurrency groups keep only one pending
+    # job and cancel the others, so the queue is the runner's and the exclusion
+    # is a file lock here.
 
     @contextlib.contextmanager
     def blocco(self, nome: str, attendi: bool = True) -> Iterator[bool]:
@@ -57,6 +59,22 @@ class Stato:
                 yield True
             finally:
                 fcntl.flock(fh, fcntl.LOCK_UN)
+
+    @contextlib.contextmanager
+    def posto(self, nome: str, posti: int, pausa: float = 5.0) -> Iterator[int]:
+        """One of `posti` places with this name; waits until one is free.
+
+        The first place is the lock `nome` itself, so with one place this is
+        `blocco(nome)` and a job started by an older version still counts.
+        """
+        nomi = [nome] + [f"{nome}-{n}" for n in range(2, max(1, int(posti)) + 1)]
+        while True:
+            for numero, uno in enumerate(nomi, start=1):
+                with self.blocco(uno, attendi=False) as libero:
+                    if libero:
+                        yield numero
+                        return
+            time.sleep(pausa)
 
     # Quota (4.10): no reserve; at the first limit error the agent is
     # suspended until the reset, or for one hour when the reset is unknown.

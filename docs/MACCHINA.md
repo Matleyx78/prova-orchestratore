@@ -227,8 +227,19 @@ di backup della VM sul Proxmox (G12) esiste.
    sudo prova-orchestratore/macchina/installa --runner https://github.com/Matleyx78/macchina-catena <token> macchina-2
    sudo prova-orchestratore/macchina/installa --runner https://github.com/Matleyx78/macchina-catena <token> macchina-3
    ```
-   Il token del runner vale un'ora: generane uno nuovo per ognuno. Codex resta
-   a una sessione alla volta (blocco sulla VM), Claude no.
+   Il token del runner vale un'ora: generane uno nuovo per ognuno. Le
+   sessioni di Codex insieme sono al massimo `codex_sessioni` (in `[limiti]`
+   di `macchina.toml`, oggi 2; fino al 29/12/2026 una sola); Claude non ha
+   questo limite. Il motivo (tecnigrafo#1174, 4.3): le sessioni di Codex usano
+   lo stesso file di accesso, e il rinnovo consuma il token di rinnovo. Codex
+   0.179.0 rilegge il file prima di rinnovare e usa l'accesso già rinnovato da
+   un'altra sessione; resta scoperto solo il caso di due sessioni che
+   rinnovano nello stesso secondo. Allora una fallisce («refresh token was
+   already used»), gli avvii di Codex si sospendono e si rifà l'accesso
+   (`sudo /srv/macchina/bin/accessi codex`). Per tornare a una sessione alla
+   volta: `codex_sessioni = 1` in `[limiti]` di `/etc/macchina/macchina.toml`,
+   vale dal lavoro dopo. Un lavoro di Codex che aspetta il suo posto tiene
+   occupato un runner.
 2. **Riepiloghi e notifiche ntfy** (4.11): **facoltativo, oggi sospeso**
    (decisione del 20/12/2026). Con `ntfy_url` vuoto la macchina non manda
    niente: ogni notifica diventa una riga `[notifica] <titolo>: <testo>` nel
