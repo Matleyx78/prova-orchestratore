@@ -9,6 +9,14 @@ already be over). The event:
 
 The event is only a wake-up call: the green criterion is computed here, from
 GitHub, with verde.valuta.
+
+With ``revisione_subito`` in the entry of the repository the review does not
+wait for the CI: when the checks of the commit are still running, the review
+is sent at once and the wait of the executor is closed. `pronta` still needs
+the green CI: a review without blockers that ends before the CI takes the
+wait over (its marker goes to "attesa-ci"), and the CI that finishes then
+gives `pronta` or, red, a correction to the executor. A review with blockers
+goes to the corrections as always, whatever the CI of that commit says.
 """
 
 from __future__ import annotations
@@ -74,6 +82,20 @@ def _senza_macchina(amb: Ambiente, repo: str, number: int, sha: str, res: verde.
     return f"#{number}: fermo, job senza macchina"
 
 
+def senza_revisione(ch: catena_mod.Catena, rcfg: dict) -> bool:
+    """The owner reviews these, not the other agent (in Tecnigrafo the
+    references: docs/agenti/catena.md, "Fine del lavoro"). A correction of the
+    specs is always reviewed."""
+    return not ch.correzione and bool(ch.etichette & set(rcfg.get("senza_revisione") or []))
+
+
+def valuta(amb: Ambiente, repo: str, sha: str, rcfg: dict, annotazioni: Optional[list] = None) -> verde.Esito:
+    """The green criterion on the checks of a commit, read now."""
+    runs = list(amb.gh.pages(f"/repos/{repo}/commits/{sha}/check-runs"))
+    return verde.valuta(sha, runs, rcfg["controlli_attesi"], annotazioni or [],
+                        rcfg.get("controlli_ignorati") or [])
+
+
 def gestisci(amb: Ambiente, ev: dict, bloccato: bool = False) -> list[str]:
     repo, sha = ev["repo"], ev["sha"]
     rcfg = amb.repo_cfg(repo)
@@ -115,18 +137,33 @@ def _una(amb: Ambiente, repo: str, issue: int, number: int, sha: str, rcfg: dict
         # The next job would be refused, and the wait closed for nothing.
         return f"#{number}: la catena ha `ferma`, tocca al responsabile"
 
-    runs = list(amb.gh.pages(f"/repos/{repo}/commits/{sha}/check-runs"))
-    res = verde.valuta(sha, runs, rcfg["controlli_attesi"], ev.get("annotazioni") or [],
-                       rcfg.get("controlli_ignorati") or [])
+    res = valuta(amb, repo, sha, rcfg, ev.get("annotazioni"))
+    giri = ch.giri_fatti()
     if res.stato in ("in-corso", "mancante"):
+        if (rcfg.get("revisione_subito") and waiting.ruolo != "revisione"
+                and not senza_revisione(ch, rcfg) and not ch.in_decisione()):
+            # The review starts now and looks at the CI when it ends (lavoro.py).
+            nxt_giro = giri + 1
+            amb.manda(evento(repo, issue, number, "revisione", nxt_giro, ch.revisore, sha,
+                             f"CI di {sha[:7]} ancora in corso", anticipata=1))
+            guasti.punto("prima-transizione")
+            scrivi(amb, number, repo, waiting.con(stato="concluso"),
+                   f"CI di {sha[:7]} in corso: revisione giro {nxt_giro} a {ch.revisore} senza aspettarla",
+                   ["`pronta` solo con la CI verde: la macchina la guarda alla fine della revisione"],
+                   waiting)
+            return f"#{number}: CI in corso, revisione {nxt_giro} anticipata"
         return f"#{number}: CI {res.stato} ({', '.join(res.mancanti) or 'in corso'})"
 
-    giri = ch.giri_fatti()
-    if (res.stato == "verde" and not ch.correzione
-            and ch.etichette & set(rcfg.get("senza_revisione") or [])):
-        # The owner reviews these, not the other agent (in Tecnigrafo the
-        # references: docs/agenti/catena.md, "Fine del lavoro"). A correction
-        # of the specs is always reviewed.
+    if res.stato == "verde" and waiting.ruolo == "revisione":
+        # A review without blockers that ended before the CI (revisione_subito).
+        amb.gh.aggiungi_etichetta(repo, number, "pronta")
+        guasti.punto("prima-transizione")
+        scrivi(amb, number, repo, waiting.con(stato="concluso"),
+               f"CI verde su {sha[:7]}, revisione giro {waiting.giro} senza [bloccante]: `pronta`",
+               [], waiting)
+        amb.notifica("PR pronta", f"{repo}#{number} (issue #{issue})")
+        return f"#{number}: verde, pronta dopo la revisione"
+    if res.stato == "verde" and senza_revisione(ch, rcfg):
         if ch.in_decisione() or "ferma" in ch.etichette | ch.etichette_pr:
             return f"#{number}: verde, ma la catena aspetta il responsabile"
         amb.gh.aggiungi_etichetta(repo, number, "pronta")

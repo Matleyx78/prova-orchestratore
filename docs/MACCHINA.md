@@ -334,12 +334,32 @@ solid-space, e questi adattamenti del supervisore:
   «finito», la pull request non va in revisione nemmeno con la CI verde. C'è un
   secondo tentativo con l'impegno più alto, poi `ferma`. Vale per tutti i
   repository. Un tentativo che trova già tutto pubblicato può chiudere senza
-  commit nuovi.
+  commit nuovi;
+- **revisione senza aspettare la CI** (`revisione_subito = true`, dal
+  29/12/2026): dopo il push dell'esecutore, se la CI del commit è ancora in
+  corso, la revisione parte subito. `pronta` arriva comunque solo con la CI
+  verde:
 
-Le cinque chiavi si scrivono nella voce del repository in `macchina.toml`. Per
-spegnere lo smistamento o il caso diretto senza cambiare il codice:
-`smistamento = false` o `caso_diretto = false` nella stessa voce di
-`/etc/macchina/macchina.toml`. Tornare a un codice **precedente** allo
+  | La revisione finisce | CI del commit | Che cosa fa la macchina |
+  |---|---|---|
+  | con [bloccante] | qualunque | correzioni all'esecutore, senza aspettare la CI |
+  | senza [bloccante] | verde | `pronta` |
+  | senza [bloccante] | in corso | la revisione resta in `attesa-ci`; poi `pronta` se verde, correzione all'esecutore se rossa |
+  | senza [bloccante] | rossa | correzione della CI all'esecutore, poi un nuovo giro di revisione |
+
+  Senza la chiave la revisione parte con la CI verde, come prima. I
+  riferimenti non cambiano: aspettano la CI e vanno a `pronta` senza revisione.
+  Motivo: nel pilota di Tecnigrafo la CI dura circa 40 minuti e un pacchetto fa
+  due o tre giri. Costo: una revisione su un commit che poi ha la CI rossa
+  (7 casi su 68 nel pilota); la correzione della CI si rivede nel giro dopo.
+
+Le sei chiavi si scrivono nella voce del repository in `macchina.toml`. Per
+spegnere lo smistamento, il caso diretto o la revisione senza attesa senza
+cambiare il codice: `smistamento = false`, `caso_diretto = false` o
+`revisione_subito = false` nella stessa voce di `/etc/macchina/macchina.toml`.
+Spegni `revisione_subito` quando nessuna catena ha una revisione in
+`attesa-ci`: quella aspetterebbe comunque la sua CI, ma è più semplice da
+leggere. Tornare a un codice **precedente** allo
 smistamento va fatto solo quando nessuna issue aperta ha un marcatore
 `ruolo=smistamento`: quel codice non lo conosce, e «Salute» si ferma con un
 errore. Il ruolo non ha bisogno di niente nel repository privato.

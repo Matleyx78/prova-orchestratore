@@ -205,7 +205,7 @@ class SenzaMacchinaTest(Base):
 
 class ConfigurazioneTest(unittest.TestCase):
     CHIAVI = {"controlli_attesi", "controlli_ignorati", "senza_revisione", "preverifica", "ramo_principale",
-              "smistamento", "caso_diretto", "rilanci_senza_macchina", "sottomodulo"}
+              "smistamento", "caso_diretto", "rilanci_senza_macchina", "revisione_subito", "sottomodulo"}
 
     def test_nessuna_chiave_sconosciuta(self) -> None:
         # A misspelt optional key would be ignored in silence.

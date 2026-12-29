@@ -6,10 +6,12 @@ The event (client_payload, at most 10 top-level keys) is:
     {"repo": "owner/name", "issue": 12, "pr": 34 | null, "ruolo": "revisione",
      "giro": 1, "agente": "claude", "sha": "…" | null, "motivo": "…",
      "opzioni": {"impegno": "high", "modello": "…", "tentativo": 2, "escalation": 1,
-                 "dopo": 56}}
+                 "dopo": 56, "anticipata": 1}}
 
 ``dopo`` is the pull request whose merge starts the issue ("Avvia dopo il
 merge"): a chain already started once starts again, once per merge.
+``anticipata`` marks a review sent while the CI of the commit was still
+running (``revisione_subito``, ci.py): the message says so to the reviewer.
 
 A "smistamento" of round 0 is about a stop of the executor and goes to the
 reviewer; from round 1 it is about that review and goes to the executor.
@@ -238,7 +240,7 @@ def esegui(amb: Ambiente, ev: dict) -> str:
                 preverifica=rcfg["preverifica"], modello=scelta.modello, impegno=scelta.impegno,
                 descrizione=(pr or {}).get("body") or "", smistamento=smistamento,
                 diretto=bool(rcfg.get("caso_diretto")) and not ch.correzione,
-                esecutore=ch.esecutore.capitalize())
+                esecutore=ch.esecutore.capitalize(), anticipata=bool(opz.get("anticipata")))
             lav = agenti.Lavoro(
                 agente=agente, repo=repo,
                 clone=str(catene_dir / agente / f"{repo.replace('/', '__')}-{issue}"),
@@ -599,6 +601,23 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
                    righe + [f"rivisto {sha_inizio[:7] if sha_inizio else '?'}, ora in testa "
                             f"{ch.pr['head']['sha'][:7]}"], prec)
             return f"{marker.id}: push durante la revisione, giro {giro + 1}"
+        rcfg = amb.repo_cfg(repo)
+        if rcfg.get("revisione_subito"):
+            # The review may have started before the end of the CI (ci.py):
+            # `pronta` only on a green commit. Otherwise the review takes the
+            # wait for the CI over, and ci.py goes on from there: `pronta` when
+            # it is green, a correction to the executor when it is red.
+            from . import ci
+            head = ch.pr["head"]["sha"]
+            if ci.valuta(amb, repo, head, rcfg).stato != "verde":
+                if "pronta" in ch.etichette_pr:
+                    amb.gh.togli_etichetta(repo, ch.numero_pr, "pronta")
+                scrivi(amb, ch.numero_pr, repo, marker.con(stato="attesa-ci", sha=head),
+                       f"revisione giro {giro} senza [bloccante]: `pronta` quando la CI di {head[:7]} è verde",
+                       righe, prec)
+                ci.gestisci(amb, {"repo": repo, "issue": issue, "sha": head, "pr": ch.numero_pr,
+                                  "evento": "dopo-il-lavoro"}, bloccato=True)
+                return f"{marker.id}: senza [bloccante], attesa CI {head[:7]}"
         amb.gh.aggiungi_etichetta(repo, ch.numero_pr, "pronta")
         scrivi(amb, ch.numero_pr, repo, marker.con(stato="concluso"),
                f"revisione giro {giro} senza [bloccante]: `pronta`", righe, prec)

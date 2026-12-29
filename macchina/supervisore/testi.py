@@ -33,7 +33,7 @@ COMPITI = {
         "Sei il revisore della pull request #{pr} di {repo} (issue #{issue}). Rivedi la pull request "
         "come dice AGENTS.md in «Revisione (revisore)», giro {giro}: un solo commento «Revisione di "
         "{agente}» con «Giro di revisione: {giro}». Nell'esito conta le segnalazioni per classe. "
-        "Non fare commit.{verbale}"
+        "Non fare commit.{verbale}{anticipata}"
     ),
     "correzioni": (
         "Sei l'esecutore della pull request #{pr} di {repo} (issue #{issue}). Correggi le "
@@ -101,6 +101,12 @@ DIRETTO = (
 )
 
 
+# A review sent while the CI of the commit was still running (revisione_subito).
+ANTICIPATA = (
+    " La CI di questo commit è ancora in corso: non aspettarla, non guardarne l'esito e non "
+    "segnalarla. La guarda la macchina, che mette `pronta` solo con la CI verde."
+)
+
 # Header of the description → report that its merge asks for (scripts/unisci.py
 # of Tecnigrafo and solid-space look for the words at the start of a line).
 VERBALI = {
@@ -109,7 +115,8 @@ VERBALI = {
 }
 
 
-def prompt(ruolo: str, descrizione: str = "", smistamento: str = "", diretto: bool = False, **campi) -> str:
+def prompt(ruolo: str, descrizione: str = "", smistamento: str = "", diretto: bool = False,
+           anticipata: bool = False, **campi) -> str:
     if ruolo == "smistamento":
         ruolo = "smistamento-revisione" if campi["giro"] else "smistamento-arresto"
         campi["forma"] = FORMA_SMISTAMENTO.format(**campi)
@@ -117,6 +124,7 @@ def prompt(ruolo: str, descrizione: str = "", smistamento: str = "", diretto: bo
         ruolo = "correzioni-analisi"
     campi["smistamento"] = SMISTAMENTO.get(smistamento, "")
     campi["diretto"] = DIRETTO if diretto else ""
+    campi["anticipata"] = ANTICIPATA if anticipata else ""
     campi["verbale"] = "".join(
         f" La descrizione dice «{testa}»: nello stesso commento scrivi anche, su una riga a sé che "
         f"comincia proprio così, senza #, «{verbale}»."
