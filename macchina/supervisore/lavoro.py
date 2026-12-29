@@ -177,6 +177,14 @@ def esegui(amb: Ambiente, ev: dict) -> str:
         if ruolo != "ripresa" and agente != atteso:
             raise Rifiuto(f"{ruolo} spetta a {atteso}, non a {agente}")
 
+        pausa = amb.stato.pausa()
+        if pausa:
+            righe = [f"macchina in pausa dal {pausa['da'][:16].replace('T', ' ')} UTC"
+                     + (f": {pausa['motivo']}" if pausa.get("motivo") else "")]
+            _in_coda(amb, ev, ch, job_id, tentativo, prec, "la pausa della macchina",
+                     "macchina in pausa", righe)
+            return f"{job_id}: macchina in pausa, in attesa"
+
         if ruolo in RUOLI_CON_PUNTATORE and agente == ch.esecutore:
             motivi = puntatore.attese(amb.gh, rcfg, repo, ch.testo)
             if motivi:

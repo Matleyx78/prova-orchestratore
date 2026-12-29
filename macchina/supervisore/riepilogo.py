@@ -59,8 +59,13 @@ def componi(amb: Ambiente, salute: dict) -> str:
     if bad:
         lines.append("Accessi da rifare: " + ", ".join(bad))
     waiting = salute.get("in_attesa") or []
+    pausa = amb.stato.pausa()
+    if pausa:
+        lines.append(f"MACCHINA IN PAUSA dal {pausa['da'][:16].replace('T', ' ')} UTC"
+                     + (f" ({pausa['motivo']})" if pausa.get("motivo") else "")
+                     + ": riparte con `supervisore pausa off`")
     if waiting:
-        lines.append(f"Lavori in coda (quota, accessi, disco o puntatore): {len(waiting)}")
+        lines.append(f"Lavori in coda (pausa, quota, accessi, disco o puntatore): {len(waiting)}")
     if "spazio_gb" in salute:
         lines.append(f"Spazio libero: {salute['spazio_gb']} GB")
     return "\n".join(lines)

@@ -10,6 +10,7 @@ GitHub app when he wants to know "what is happening now".
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import Optional
 from zoneinfo import ZoneInfo
 
@@ -50,6 +51,13 @@ def componi(amb, voci: list[panoramica.Voce], salute: dict, runner: dict, origin
     tz = ZoneInfo(amb.cfg["notifiche"].get("fuso", "Europe/Rome"))
     now = amb.ora().astimezone(tz)
     lines = [SEGNO, f"**Aggiornato:** {now:%d/%m %H:%M} (ora di Roma), {origine}.", ""]
+    pausa = amb.stato.pausa()
+    if pausa:
+        da = dt.datetime.fromisoformat(pausa["da"]).astimezone(tz)
+        lines += [f"**Macchina in pausa** dal {da:%d/%m %H:%M}"
+                  + (f" ({pausa['motivo']})" if pausa.get("motivo") else "")
+                  + ": le sessioni in corso finiscono, i lavori nuovi aspettano in coda. "
+                  "Per ripartire, sulla VM: `sudo -u supervisore /srv/macchina/bin/supervisore pausa off`.", ""]
 
     working = [v for v in voci if v.ultimo and v.ultimo.stato == "avviato"]
     lines.append("### In lavoro ora")

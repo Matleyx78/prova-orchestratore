@@ -4,6 +4,7 @@
 # a branch of a public repository never runs here (4.13, "Provenienza").
 #   supervisore lavoro|ci   event JSON on stdin
 #   supervisore salute|riepilogo [--forza]|controlla
+#   supervisore pausa on [motivo]|off|stato
 set -euo pipefail
 [ "$(id -un)" = supervisore ] || { echo "va eseguito come utente supervisore" >&2; exit 2; }
 cd /srv/macchina/codice

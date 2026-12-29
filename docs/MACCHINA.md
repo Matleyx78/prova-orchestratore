@@ -460,6 +460,33 @@ pieno, la macchina non avvia niente: scrive **un** commento «nessun agente
 avviato» con il motivo, mette il lavoro in coda e «Salute» lo rimanda quando si
 può. Non serve `/riavvia`; per l'accesso serve `accessi codex|claude`.
 
+## Mettere in pausa la macchina
+
+Serve per installare una versione nuova (`installa`) senza uccidere una
+sessione, o per fermare gli avvii senza spegnere niente. Sulla VM:
+
+```sh
+sudo -u supervisore /srv/macchina/bin/supervisore pausa on "installo la #199"
+sudo -u supervisore /srv/macchina/bin/supervisore pausa stato
+sudo -u supervisore /srv/macchina/bin/supervisore pausa off
+```
+
+- **`on`**: le sessioni in corso finiscono come sempre; ogni lavoro nuovo
+  scrive **un** commento «macchina in pausa, nessun agente avviato» e va in
+  coda, e il runner torna libero in pochi secondi. «Stato della macchina» e il
+  riepilogo lo dicono in testa. La pausa resta anche dopo un riavvio della VM.
+- **`stato`**: dice se la macchina è in pausa, quanti lavori sono in corso
+  (con la catena) e quanti in coda. Con «lavori in corso: 0» si può
+  installare. Evita i minuti 11 e 41, quando gira «Salute».
+- **`off`**: toglie la pausa e, se la coda non è vuota, fa subito un giro di
+  «Salute» che rimanda i lavori. Non serve `/riavvia`.
+
+Che cosa la pausa **non** ferma: i «CI finita» (durano pochi secondi e non
+avviano agenti: il lavoro che mandano va in coda) e un lavoro di Codex che al
+momento di `on` aspettava già il suo posto (parte lo stesso: `stato` lo conta
+fra i lavori in corso). Senza accesso alla VM la pausa non si può dare: da
+GitHub resta solo l'etichetta `ferma`, una catena alla volta.
+
 ## Riavviare una catena ferma
 
 Dal telefono o dal PC: scrivi nella issue (o nella sua pull request) un
