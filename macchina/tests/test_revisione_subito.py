@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import threading
+import time
 
 from supervisore import ci, lavoro, salute, testi
 from tests.test_supervisore import REPO, Base
@@ -45,6 +47,52 @@ class RevisioneSubitoTest(Base):
         lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
         [ev] = self.eventi()
         return ev
+
+    def test_ci_finita_non_aspetta_la_catena_al_lavoro(self) -> None:
+        # 29/12/2026, tecnigrafo#1329: the CI ended during the review sent
+        # before it; «CI finita» waited for the lock of the chain until the 15
+        # minutes of its job, with a runner busy for nothing.
+        self._fino_alla_revisione()
+        self._controlli(A)
+        self.amb.cfg["limiti"] = dict(self.amb.cfg["limiti"], ci_attesa_blocco_secondi=0.2)
+        inizio = time.monotonic()
+        with self.amb.stato.blocco(f"catena-{REPO}-10"):
+            [riga] = ci.gestisci(self.amb, {"repo": REPO, "sha": A, "pr": 20})
+        self.assertLess(time.monotonic() - inizio, 5)
+        self.assertIn("un lavoro è in corso sulla catena #10", riga)
+        self.assertEqual(self.eventi(), [])
+        # With the chain free it works as before.
+        self.assertIn("nessun lavoro in attesa", ci.gestisci(self.amb, {"repo": REPO, "sha": A, "pr": 20})[0])
+
+    def test_ci_finita_aspetta_il_lavoro_che_sta_finendo(self) -> None:
+        # The job has written its wait for the CI and is about to free the
+        # chain: the event that arrives now must not be lost.
+        self.amb.cfg["repository"][REPO]["revisione_subito"] = False
+        self._fino_alla_revisione_spenta()
+        self._controlli(A)
+        libera = threading.Timer(0.3, self._rilascia)
+        self._tieni()
+        libera.start()
+        self.addCleanup(libera.cancel)
+        [riga] = ci.gestisci(self.amb, {"repo": REPO, "sha": A, "pr": 20})
+        libera.join()
+        self.assertNotIn("un lavoro è in corso", riga)
+        [ev] = self.eventi()
+        self.assertEqual((ev["ruolo"], ev["giro"]), ("revisione", 1))
+
+    def _fino_alla_revisione_spenta(self) -> None:
+        self._controlli(A, "in_progress", None)
+        self.agente.azioni = [self._esegue]
+        lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
+        self.assertEqual(self.eventi(), [])
+        self.assertEqual(self.marcatori(20)[-1].stato, "attesa-ci")
+
+    def _tieni(self) -> None:
+        self._presa = self.amb.stato.blocco(f"catena-{REPO}-10")
+        self._presa.__enter__()
+
+    def _rilascia(self) -> None:
+        self._presa.__exit__(None, None, None)
 
     def test_la_revisione_parte_con_la_ci_in_corso(self) -> None:
         ev = self._fino_alla_revisione()

@@ -61,6 +61,17 @@ class Stato:
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
     @contextlib.contextmanager
+    def blocco_entro(self, nome: str, secondi: float, pausa: float = 1.0) -> Iterator[bool]:
+        """Like `blocco`, but waits `secondi` at most: False when still taken."""
+        fine = time.monotonic() + secondi
+        while True:
+            with self.blocco(nome, attendi=False) as libero:
+                if libero or time.monotonic() >= fine:
+                    yield libero
+                    return
+            time.sleep(min(pausa, max(0.0, fine - time.monotonic())))
+
+    @contextlib.contextmanager
     def posto(self, nome: str, posti: int, pausa: float = 5.0) -> Iterator[int]:
         """One of `posti` places with this name; waits until one is free.
 
