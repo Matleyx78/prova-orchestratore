@@ -231,7 +231,9 @@ def esegui(amb: Ambiente, ev: dict) -> str:
         guasti.punto("dopo-avviato")
         amb.aggiorna_stato(f"avvio di {ruolo} su #{issue} ({agente})")
 
-        lock_codex = amb.stato.blocco("codex") if agente == "codex" else _nessun_blocco()
+        # R7: Codex sessions share one login file (auth.json); see macchina.toml.
+        lock_codex = (amb.stato.posto("codex", amb.cfg["limiti"].get("codex_sessioni", 1))
+                      if agente == "codex" else _nessun_blocco())
         with lock_codex:
             prompt = testi.prompt(
                 ruolo, issue=issue, repo=repo, pr=pr["number"] if pr else "", giro=giro,

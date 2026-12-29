@@ -328,6 +328,56 @@ class CodaTest(unittest.TestCase):
             self.assertEqual([e["evento"] for e in st.in_attesa()], [{"issue": 2}])
 
 
+class PostiTest(unittest.TestCase):
+    """R7: limiti.codex_sessioni places for the Codex sessions."""
+
+    def _stato(self, tmp: str) -> stato.Stato:
+        return stato.Stato(pathlib.Path(tmp) / "stato", pathlib.Path(tmp) / "blocchi")
+
+    def test_due_posti_due_insieme_il_terzo_aspetta(self) -> None:
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            st, presi = self._stato(tmp), []
+
+            def terzo() -> None:
+                with st.posto("codex", 2, pausa=0.05) as numero:
+                    presi.append(numero)
+
+            with st.posto("codex", 2) as primo:
+                with st.posto("codex", 2) as secondo:
+                    self.assertEqual((primo, secondo), (1, 2))
+                    t = threading.Thread(target=terzo)
+                    t.start()
+                    t.join(0.3)
+                    self.assertTrue(t.is_alive())
+                t.join(5)
+                self.assertFalse(t.is_alive())
+            self.assertEqual(presi, [2])
+
+    def test_un_posto_e_il_blocco_di_prima(self) -> None:
+        # One place is the lock "codex" itself: a job started by the version
+        # before still excludes the new one, and the other way round.
+        with tempfile.TemporaryDirectory() as tmp:
+            st = self._stato(tmp)
+            with st.posto("codex", 1) as numero:
+                self.assertEqual(numero, 1)
+                with st.blocco("codex", attendi=False) as libero:
+                    self.assertFalse(libero)
+            with st.blocco("codex", attendi=False) as libero:
+                self.assertTrue(libero)
+
+    def test_zero_o_negativo_vale_uno(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            st = self._stato(tmp)
+            with st.posto("codex", 0) as numero:
+                self.assertEqual(numero, 1)
+                with st.blocco("codex-2", attendi=False) as libero:
+                    self.assertTrue(libero)
+
+    def test_il_limite_della_configurazione(self) -> None:
+        self.assertEqual(cfg()["limiti"]["codex_sessioni"], 2)
+
+
 class CatenaTest(Base):
     """A whole chain: execution, CI, review with blockers, corrections, ready."""
 
