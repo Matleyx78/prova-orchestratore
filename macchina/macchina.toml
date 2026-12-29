@@ -29,7 +29,11 @@ modello_non_verificato = "ferma"
 #                       jobs that GitHub cancelled without a machine for them:
 #                       the supervisor waits for those, then stops the chain.
 #                       Absent: one run again by the supervisor, as for any
-#                       failure of the infrastructure.
+#                       failure of the infrastructure;
+#   revisione_subito    true: the review starts right after the push, without
+#                       waiting for the CI of the commit; `pronta` still needs
+#                       the green CI (supervisore/ci.py). False or absent: the
+#                       review starts when the CI is green.
 [repository."Matleyx78/prova-orchestratore"]
 # Check names that must be present and green on the head commit.
 controlli_attesi = ["test", "Separazione dei riferimenti", "Puntatore del sottomodulo"]
@@ -83,6 +87,8 @@ smistamento = true
 caso_diretto = true
 # RERUNS of scripts/rilancia.py.
 rilanci_senza_macchina = 2
+# The CI lasts about 40 minutes: the review does not wait for it.
+revisione_subito = true
 
 [repository."Matleyx78/tecnigrafo".sottomodulo]
 repository = "Matleyx78/solid-space"
