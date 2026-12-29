@@ -7,6 +7,7 @@ Commands (run as user ``supervisore``, through bin/supervisore):
   riepilogo   summary, sent only at the configured hours (riepilogo.yml);
               --forza to send anyway
   stato       rewrite the issue «Stato della macchina» now
+  pausa       on [reason] | off | stato: new jobs wait in the queue (pausa.py)
   controlla   offline check of configuration and models (installa, F0)
 """
 
@@ -16,7 +17,7 @@ import json
 import pathlib
 import sys
 
-from . import agenti, configurazione, notifiche, riepilogo, salute, stato as stato_mod, vetrina
+from . import agenti, configurazione, notifiche, pausa, riepilogo, salute, stato as stato_mod, vetrina
 from .github import GitHub
 from .lavoro import Ambiente, Rifiuto, esegui
 
@@ -80,6 +81,15 @@ def main(argv: list[str]) -> int:
             _vetrina(amb, f"fine di un evento «{cmd}»")
             print(f"richieste all'API: {amb.gh.richieste} ({amb.gh.non_modificate} non modificate)")
         return 0
+    if cmd == "pausa":
+        codice, righe, riparti = pausa.comando(amb.stato, argv[1:], amb.ora())
+        print("\n".join(righe))
+        if argv[1:2] == ["stato"] or not argv[1:] or codice:
+            return codice
+        if not riparti:
+            _vetrina(amb, "pausa della macchina")
+            return 0
+        cmd = "salute"  # off with jobs in the queue: send them again now
     if cmd == "salute":
         # The timer and a start by hand may overlap: one check at a time.
         with amb.stato.blocco("salute", attendi=False) as libero:

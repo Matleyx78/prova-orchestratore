@@ -140,10 +140,14 @@ def controlla(amb: Ambiente, cred: Optional[Callable[[str], tuple[int, str]]] = 
         return json.dumps(ev, sort_keys=True)
     puntatori = {chiave(e["evento"]): _puntatore(amb, e["evento"]) for e in amb.stato.in_attesa()}
 
+    # In pause a job sent again would only go back in the queue, like below
+    # the minimum free space.
+    pausa = amb.stato.pausa()
+
     def ready(ev: dict) -> bool:
         a = ev.get("agente", "")
         chiusa, motivi = puntatori.get(chiave(ev), (False, ["non ancora guardato"]))
-        return chiusa or (disco_ok and not motivi and not amb.stato.sospeso_fino(a, ora)
+        return chiusa or (not pausa and disco_ok and not motivi and not amb.stato.sospeso_fino(a, ora)
                           and not amb.stato.credenziale_bloccata(a))
     for ev in amb.stato.prendi_in_attesa(ready):
         if puntatori[chiave(ev)][0]:
@@ -160,6 +164,11 @@ def controlla(amb: Ambiente, cred: Optional[Callable[[str], tuple[int, str]]] = 
     if not disco_ok and amb.stato.in_attesa():
         report["azioni"].append(f"coda ferma: {spazio:.1f} GB liberi in {catene_dir}, "
                                 f"sotto il minimo di {amb.cfg['limiti']['spazio_minimo_gb']} GB")
+
+    if pausa:
+        report["pausa"] = pausa
+        report["azioni"].append(f"coda ferma: macchina in pausa dal {pausa['da'][:16].replace('T', ' ')} UTC"
+                                f" ({len(amb.stato.in_attesa())} in coda)")
 
     if cred is not None:
         report["credenziali"] = credenziali(cred)

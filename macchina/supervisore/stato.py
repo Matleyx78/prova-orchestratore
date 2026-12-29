@@ -109,7 +109,33 @@ class Stato:
     def credenziale_bloccata(self, agente: str) -> Optional[dict]:
         return self._read("credenziali.json", {}).get(agente)
 
-    # Jobs to send again (quota, credential, disk, submodule pointer).
+    # Pause (the owner's switch, `supervisore pausa`): the sessions in
+    # progress end, every new job waits in the queue below.
+
+    def metti_in_pausa(self, ora: dt.datetime, motivo: str = "") -> None:
+        self._write("pausa.json", {"da": ora.isoformat(timespec="seconds"), "motivo": motivo})
+
+    def togli_pausa(self) -> None:
+        self._file("pausa.json").unlink(missing_ok=True)
+
+    def pausa(self) -> Optional[dict]:
+        data = self._read("pausa.json", None)
+        return data if isinstance(data, dict) else None
+
+    def blocchi_presi(self, prefisso: str = "catena-") -> list[str]:
+        """Names of the locks held now: one per chain a job is working on."""
+        presi = []
+        for path in sorted(self.blocchi.glob(f"{prefisso}*.lock")):
+            with open(path) as fh:
+                try:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    presi.append(path.stem)
+                else:
+                    fcntl.flock(fh, fcntl.LOCK_UN)
+        return presi
+
+    # Jobs to send again (pause, quota, credential, disk, submodule pointer).
 
     # The queue is read and rewritten by the jobs of every runner and by the
     # salute timer at the same time: one lock, or a job written in between is

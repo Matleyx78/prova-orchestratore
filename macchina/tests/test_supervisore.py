@@ -13,7 +13,7 @@ import tempfile
 import unittest
 import urllib.error
 
-from supervisore import agenti, catena, ci, configurazione, guasti, lavoro, protocollo, salute, stato, verde
+from supervisore import agenti, catena, ci, configurazione, guasti, lavoro, pausa, protocollo, salute, stato, verde
 from supervisore.github import ErroreGitHub, con_ripetizioni
 from tests.finto_github import FintoGitHub
 
@@ -378,6 +378,74 @@ class PostiTest(unittest.TestCase):
         self.assertEqual(cfg()["limiti"]["codex_sessioni"], 2)
 
 
+class PausaTest(unittest.TestCase):
+    """The owner's switch: supervisore pausa on|off|stato."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        tmp = pathlib.Path(self.tmp.name)
+        self.st = stato.Stato(tmp / "stato", tmp / "blocchi")
+        self.job = 0
+
+    def _comando(self, argomenti: list[str], ora: dt.datetime) -> tuple[int, list[str], bool]:
+        return pausa.comando(self.st, argomenti, ora, runner=lambda: self.job)
+
+    def test_on_stato_off(self) -> None:
+        self.assertEqual(self._comando(["stato"], T0)[1][0], "macchina non in pausa")
+        codice, righe, riparti = self._comando(["on", "installo", "la", "#199"], T0)
+        self.assertEqual((codice, riparti), (0, False))
+        self.assertEqual(self.st.pausa()["motivo"], "installo la #199")
+        self.assertIn("IN PAUSA", righe[0])
+        self.assertIn("si può installare: sì", righe)
+        # A second "on" keeps the first time and reason.
+        self._comando(["on", "altro"], T0 + dt.timedelta(hours=1))
+        self.assertEqual(self.st.pausa(), {"da": T0.isoformat(timespec="seconds"), "motivo": "installo la #199"})
+        codice, righe, riparti = self._comando(["off"], T0)
+        self.assertEqual((codice, riparti), (0, False))
+        self.assertIsNone(self.st.pausa())
+        self.assertEqual(self._comando(["off"], T0)[1], ["la macchina non era in pausa"])
+
+    def test_off_con_la_coda_fa_ripartire(self) -> None:
+        self.st.metti_in_pausa(T0)
+        self.st.metti_in_attesa({"issue": 1}, "la pausa della macchina")
+        codice, righe, riparti = self._comando(["off"], T0)
+        self.assertTrue(riparti)
+        self.assertIn("1 lavori in coda", righe[0])
+
+    def test_un_lavoro_in_corso_si_vede(self) -> None:
+        self.st.metti_in_pausa(T0)
+        with self.st.blocco("catena-Matleyx78_prova-10"):
+            righe = self._comando([], T0)[1]
+            self.assertIn("lavori in corso: 1 (Matleyx78_prova-10)", righe)
+            self.assertIn("si può installare: no, aspetta la fine dei lavori in corso", righe)
+        # The lock file stays after the job: free again, it does not count.
+        self.assertIn("lavori in corso: 0", self._comando(["stato"], T0)[1])
+        self.assertEqual(self.st.blocchi_presi(), [])
+
+    def test_un_job_sui_runner_o_salute_fermano_l_installazione(self) -> None:
+        # A job before the lock of its chain, or a «CI finita»: only the
+        # processes of the runners show it.
+        self.st.metti_in_pausa(T0)
+        self.job = 1
+        righe = self._comando(["stato"], T0)[1]
+        self.assertIn("job sui runner: 1", righe)
+        self.assertIn("si può installare: no, aspetta la fine dei lavori in corso", righe)
+        self.job = 0
+        with self.st.blocco("salute"):
+            righe = self._comando(["stato"], T0)[1]
+            self.assertIn("job sui runner: 0; «Salute» in corso", righe)
+            self.assertNotIn("si può installare: sì", righe)
+        self.assertIn("si può installare: sì", self._comando(["stato"], T0)[1])
+
+    def test_i_processi_dei_runner_si_contano(self) -> None:
+        self.assertIsInstance(pausa.runner_al_lavoro(), int)
+
+    def test_comando_sconosciuto(self) -> None:
+        self.assertEqual(self._comando(["forse"], T0)[0], 2)
+        self.assertIsNone(self.st.pausa())
+
+
 class CatenaTest(Base):
     """A whole chain: execution, CI, review with blockers, corrections, ready."""
 
@@ -660,6 +728,32 @@ class CatenaTest(Base):
         self.assertTrue(any("rimandato dalla coda" in a for a in rep["azioni"]))
         [ev] = self.eventi()
         self.assertEqual(ev["opzioni"]["tentativo"], 2)
+
+    def test_in_pausa_niente_parte_e_dopo_salute_rimanda(self) -> None:
+        self.amb.stato.metti_in_pausa(T0, "installazione")
+        ev = lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex", tentativo=1)
+        out = lavoro.esegui(self.amb, ev)
+        self.assertIn("macchina in pausa", out)
+        self.assertEqual(self.agente.lavori, [])
+        self.assertEqual(self.marcatori(10)[-1].stato, "in-coda")
+        testo = self.gh.comments[(REPO, 10)][-1]["body"]
+        self.assertIn("macchina in pausa, nessun agente avviato", testo)
+        self.assertIn("installazione", testo)
+        # The same job again: one entry in the queue, and salute leaves it there.
+        lavoro.esegui(self.amb, ev)
+        rep = salute.controlla(self.amb, cred=None)
+        self.assertEqual(self.eventi(), [])
+        self.assertEqual([e["evento"] for e in self.amb.stato.in_attesa()], [ev])
+        self.assertTrue(any("macchina in pausa" in a for a in rep["azioni"]))
+        self.assertEqual(rep["pausa"]["motivo"], "installazione")
+        # Pause off: the next round sends it, and then it starts.
+        self.amb.stato.togli_pausa()
+        rep = salute.controlla(self.amb, cred=None)
+        self.assertEqual(self.eventi(), [ev])
+        self.assertNotIn("pausa", rep)
+        self.agente.azioni = [lambda let, lav: None]
+        self.assertNotIn("macchina in pausa", lavoro.esegui(self.amb, ev))
+        self.assertEqual(len(self.agente.lavori), 1)
 
     def test_quota_dopo_la_pubblicazione_e_ripresa(self) -> None:
         # G15 with quota-finta (and a real quota that ends right after the

@@ -54,6 +54,16 @@ class VetrinaTest(Base):
         self.assertIn("Nessun agente al lavoro.", issue["body"])
         self.assertIn("Niente.", issue["body"])
 
+    def test_la_pausa_si_vede_in_testa(self) -> None:
+        self.amb.stato.metti_in_pausa(dt.datetime(2026, 12, 29, 9, 30, tzinfo=dt.timezone.utc), "installazione")
+        vetrina.aggiorna(self.amb, {}, "prova")
+        [issue] = [i for k, i in self.gh.issues.items() if k[0] == PRIVATO]
+        self.assertIn("**Macchina in pausa** dal 29/12 10:30 (installazione)", issue["body"])
+        self.assertIn("pausa off", issue["body"])
+        self.amb.stato.togli_pausa()
+        vetrina.aggiorna(self.amb, {}, "prova")
+        self.assertNotIn("Macchina in pausa", issue["body"])
+
     def test_durata(self) -> None:
         self.assertEqual(vetrina.durata(5), "5 min")
         self.assertEqual(vetrina.durata(125), "2 h 5 min")
