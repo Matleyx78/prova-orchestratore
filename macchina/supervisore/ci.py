@@ -110,9 +110,20 @@ def gestisci(amb: Ambiente, ev: dict, bloccato: bool = False) -> list[str]:
         if not issues or pr["head"]["sha"] != sha:
             out.append(f"#{number}: commit non più in testa o PR senza issue, ignorato")
             continue
+        # A job at work on the chain holds its lock for the whole session, and
+        # looks at the CI itself when it ends (lavoro.py). Waiting for it kept
+        # a runner busy until the 15 minutes of ci-finita.yml (29/12/2026, a
+        # review started before the end of the CI): wait only for a job that
+        # is ending, then leave the CI to it.
+        attesa = float(amb.cfg["limiti"].get("ci_attesa_blocco_secondi", 60))
         for issue in issues:
-            lock = contextlib.nullcontext(True) if bloccato else amb.stato.blocco(f"catena-{repo}-{issue}")
-            with lock:
+            lock = (contextlib.nullcontext(True) if bloccato
+                    else amb.stato.blocco_entro(f"catena-{repo}-{issue}", attesa))
+            with lock as libero:
+                if not libero:
+                    out.append(f"#{number}: un lavoro è in corso sulla catena #{issue}, "
+                               f"la CI di {sha[:7]} la guarda lui alla fine")
+                    continue
                 out.append(_una(amb, repo, issue, number, sha, rcfg, ev))
     return out
 

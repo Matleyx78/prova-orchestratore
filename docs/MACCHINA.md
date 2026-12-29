@@ -363,6 +363,12 @@ solid-space, e questi adattamenti del supervisore:
   Motivo: nel pilota di Tecnigrafo la CI dura circa 40 minuti e un pacchetto fa
   due o tre giri. Costo: una revisione su un commit che poi ha la CI rossa
   (7 casi su 68 nel pilota); la correzione della CI si rivede nel giro dopo.
+  Un «CI finita» che arriva mentre il revisore lavora non lo aspetta: la catena
+  è occupata per tutta la sessione, e la CI la guarda il lavoro stesso quando
+  finisce. Aspetta al massimo `ci_attesa_blocco_secondi` (in `[limiti]`, 60),
+  quanto basta per un lavoro che sta finendo, poi scrive nel suo registro «un
+  lavoro è in corso sulla catena» e libera il runner. Prima aspettava fino ai
+  15 minuti del suo job, con un runner fermo (visto il 29/12/2026).
 
 Le sei chiavi si scrivono nella voce del repository in `macchina.toml`. Per
 spegnere lo smistamento, il caso diretto o la revisione senza attesa senza
