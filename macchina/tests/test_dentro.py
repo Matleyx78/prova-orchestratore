@@ -78,6 +78,11 @@ class ArgvTest(unittest.TestCase):
         self.assertNotIn("--fallback-model", argv)
         self.assertNotIn("--bare", argv)
 
+    def test_misura_dei_pacchetti_permessa(self) -> None:
+        argv = dentro.claude_argv(self.JOB)
+        permessi = argv[argv.index("--allowedTools") + 1].split(",")
+        self.assertIn("Bash(scripts/misura_pacchetti.py:*)", permessi)
+
     def test_codex_profilo(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp)

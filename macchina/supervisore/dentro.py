@@ -45,6 +45,9 @@ CLAUDE_TOOLS = ",".join([
     "Bash(gh:*)", "Bash(git:*)", "Bash(python3:*)", "Bash(ls:*)", "Bash(cat:*)",
     "Bash(scripts/controlla.sh:*)", "Bash(bash scripts/controlla.sh:*)",
     "Bash(scripts/ci-errori.sh:*)", "Bash(bash scripts/ci-errori.sh:*)",
+    # The measure of the packages at the closing of a stage (tecnigrafo#1262),
+    # launched as its documents write it, without python3 in front.
+    "Bash(scripts/misura_pacchetti.py:*)",
     "Bash(cmake:*)", "Bash(ctest:*)", "Bash(ninja:*)",
     "Bash(clang-format:*)", "Bash(clang-format-18:*)", "Bash(jq:*)",
 ])
