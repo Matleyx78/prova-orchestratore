@@ -69,6 +69,7 @@ controlli_attesi = [
     "Formatting (clang-format 18)",
     "Fuzzing (io)",
     "Linux (ASan, UBSan)",
+    "Linux (ASan, UBSan, Verifica)",
     "Linux (GCC, Debug, clang-tidy)",
     "Linux (GCC, Release)",
     "Reference separation (ADR 0011)",
@@ -94,6 +95,32 @@ revisione_subito = true
 repository = "Matleyx78/solid-space"
 riga = "Sottomodulo di solid-space"
 ramo_principale = "main"
+
+# The kernel (docs/MACCHINA.md, «Preparare il pilota», 6). Nothing arrives from
+# there until its variable MOTORE_CATENA is `locale`. No `sottomodulo`: its
+# packages do not wait for a commit of another repository.
+[repository."Matleyx78/solid-space"]
+# The jobs of ci.yml. "Tecnigrafo core (Linux)" is not here: its workflow
+# starts only when the code changes, so with only documents it would be missing
+# forever. When it is there it counts like every check.
+controlli_attesi = [
+    "Commit addresses",
+    "Determinism (ADR 0008)",
+    "Formatting (clang-format 18)",
+    "Linux (ASan, UBSan)",
+    "Linux (GCC, clang-tidy)",
+    "Reference separation (ADR 0004)",
+    "Windows (MSVC)",
+]
+# The other keys as in Tecnigrafo, for the same reasons.
+controlli_ignorati = ["unisci"]
+senza_revisione = ["riferimenti"]
+preverifica = "scripts/controlla.sh --tidy"
+ramo_principale = "main"
+smistamento = true
+caso_diretto = true
+rilanci_senza_macchina = 2
+revisione_subito = true
 
 [limiti]
 # Per-job limits for systemd-run (4.1). One chain in F1.
