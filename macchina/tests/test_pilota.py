@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import unittest
 
-from supervisore import ci, lavoro, protocollo, salute
+from supervisore import ci, lavoro, protocollo, salute, verde
 from tests.test_supervisore import REPO, ROOT, T0, Base, cfg
 
 TG = "Matleyx78/tecnigrafo"
@@ -214,6 +214,29 @@ class ConfigurazioneTest(unittest.TestCase):
                 self.assertLessEqual(set(voce), self.CHIAVI)
                 self.assertLessEqual({"controlli_attesi", "preverifica", "ramo_principale"}, set(voce))
                 self.assertFalse(set(voce["controlli_attesi"]) & set(voce.get("controlli_ignorati", [])))
+
+    def test_solid_space_come_tecnigrafo(self) -> None:
+        repos = cfg()["repository"]
+        ss, tg = dict(repos["Matleyx78/solid-space"]), dict(repos[TG])
+        attesi = ss.pop("controlli_attesi")
+        del tg["controlli_attesi"], tg["sottomodulo"]
+        self.assertEqual(ss, tg)
+        # Its workflow has a paths filter: absent when only documents change.
+        self.assertNotIn("Tecnigrafo core (Linux)", attesi)
+
+    def test_solid_space_verde_con_e_senza_il_core(self) -> None:
+        voce = cfg()["repository"]["Matleyx78/solid-space"]
+
+        def esito(**altri) -> str:
+            runs = [{"name": n, "id": k, "status": "completed", "conclusion": "success"}
+                    for k, n in enumerate(voce["controlli_attesi"])]
+            runs += [{"name": n, "id": 90 + k, "status": "completed", "conclusion": e}
+                     for k, (n, e) in enumerate(altri.items())]
+            return verde.valuta(A, runs, voce["controlli_attesi"], ignorati=voce["controlli_ignorati"]).stato
+        self.assertEqual(esito(), "verde")
+        self.assertEqual(esito(unisci="failure"), "verde")
+        self.assertEqual(esito(**{"Tecnigrafo core (Linux)": "success"}), "verde")
+        self.assertEqual(esito(**{"Tecnigrafo core (Linux)": "failure"}), "rossa")
 
 
 class DecisioneTest(unittest.TestCase):
