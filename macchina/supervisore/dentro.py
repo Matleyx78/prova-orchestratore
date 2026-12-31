@@ -105,7 +105,34 @@ def prepare_home(token: str) -> dict:
     return env
 
 
+# Added to the message when the clone still holds the work of an earlier attempt.
+RIPRENDI = (
+    "\n\nUn tentativo precedente di questo stesso lavoro si è interrotto prima di finire, e i suoi file sono "
+    "ancora in questa cartella: modifiche non salvate, commit non pubblicati, o tutti e due. Non ricominciare "
+    "da zero. Guarda git status, git diff HEAD e git log origin/{main}..HEAD, controlla che cosa manca "
+    "rispetto alla scheda, aggiorna il ramo con origin/{main} se serve, e continua da lì.\n")
+
+
+def lavoro_rimasto(clone: pathlib.Path, ramo: str | None, env: dict) -> bool:
+    """Whether the clone holds unpublished work that the next attempt can go on from.
+
+    With a branch (a pull request) only when the clone is on it and has every
+    commit of origin: otherwise the published branch wins.
+    """
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", *args], cwd=clone, env=env, capture_output=True, text=True)
+
+    if ramo:
+        if git("symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip() != ramo:
+            return False
+        if git("merge-base", "--is-ancestor", f"origin/{ramo}", "HEAD").returncode != 0:
+            return False
+    return bool(git("status", "--porcelain").stdout.strip()
+                or git("rev-list", "--max-count=1", "HEAD", "--not", "--remotes").stdout.strip())
+
+
 def prepare_clone(job: dict, env: dict) -> pathlib.Path:
+    """The clone of the job, ready. Sets job["ripreso"] when it keeps earlier work."""
     agent = job["agente"]
     clone = pathlib.Path(job["clone"]).resolve()
     if CATENE / agent not in clone.parents:
@@ -120,8 +147,15 @@ def prepare_clone(job: dict, env: dict) -> pathlib.Path:
     if not (clone / ".git").exists():
         clone.parent.mkdir(parents=True, exist_ok=True)
         run(["git", "clone", "--quiet", f"https://github.com/{repo}.git", str(clone)], env=env)
+    # Left by a git command killed with its job. The chain lock is held: no
+    # other job works in this clone.
+    (clone / ".git" / "index.lock").unlink(missing_ok=True)
     run(["git", "fetch", "--quiet", "--prune", "origin"], cwd=clone, env=env)
-    # Leftovers of an interrupted job stay in the reflog, not in the tree.
+    if job.get("riprendi") and lavoro_rimasto(clone, job.get("ramo"), env):
+        # The submodule too stays where the interrupted attempt had moved it.
+        job["ripreso"] = True
+        return clone
+    # Leftovers of another job: commits stay in the reflog, the rest goes away.
     run(["git", "reset", "--quiet", "--hard"], cwd=clone, env=env)
     run(["git", "clean", "-qfdx", "-e", "build/"], cwd=clone, env=env)
     run(["git", "checkout", "--quiet", "-B", branch, f"origin/{branch}"], cwd=clone, env=env)
@@ -287,6 +321,9 @@ def main() -> int:
         fail("modello o sessione non validi")
     env = prepare_home(token)
     clone = prepare_clone(job, env)
+    if job.get("ripreso"):
+        emit("ripreso")
+        job["prompt"] += RIPRENDI.format(main=job.get("ramo_principale") or "main")
 
     if agent == "claude":
         if not CLAUDE_TOKEN.exists():

@@ -182,6 +182,73 @@ class PuliziaTest(unittest.TestCase):
         self.assertGreater(dentro.ORE_BUILD * 60, max(cfg["minuti"].values()) + cfg["attesa_github_minuti"])
 
 
+class RiprendiTest(unittest.TestCase):
+    """prepare_clone, with a real git, after an interrupted attempt."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = pathlib.Path(tmp.name).resolve()
+        patch = mock.patch.object(dentro, "CATENE", base)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="x", GIT_AUTHOR_EMAIL="x@x",
+                        GIT_COMMITTER_NAME="x", GIT_COMMITTER_EMAIL="x@x")
+        self.origine, self.clone = base / "origine", base / "claude" / "ss-1"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.origine)], check=True, env=self.env)
+        self._commit(self.origine, "a.txt")
+        subprocess.run(["git", "clone", "-q", str(self.origine), str(self.clone)], check=True, env=self.env)
+        self._git(self.clone, "switch", "-q", "-c", "claude/x")
+
+    def _git(self, dove: pathlib.Path, *args: str) -> str:
+        return subprocess.run(["git", *args], cwd=dove, check=True, env=self.env,
+                              capture_output=True, text=True).stdout.strip()
+
+    def _commit(self, dove: pathlib.Path, nome: str) -> None:
+        (dove / nome).write_text("x")
+        self._git(dove, "add", nome)
+        self._git(dove, "commit", "-q", "-m", nome)
+
+    def _prepara(self, ramo: str | None = None, riprendi: bool = True) -> tuple[bool, str]:
+        job = {"agente": "claude", "clone": str(self.clone), "repo": "a/b", "ramo_principale": "main",
+               "ramo": ramo, "riprendi": riprendi}
+        dentro.prepare_clone(job, self.env)
+        return bool(job.get("ripreso")), self._git(self.clone, "symbolic-ref", "--short", "HEAD")
+
+    def test_file_non_salvati_restano(self) -> None:
+        (self.clone / "nuovo.cpp").write_text("mai aggiunto")
+        (self.clone / "pronto.cpp").write_text("aggiunto")
+        self._git(self.clone, "add", "pronto.cpp")
+        (self.clone / ".git" / "index.lock").write_text("")
+        self.assertEqual(self._prepara(), (True, "claude/x"))
+        self.assertEqual((self.clone / "nuovo.cpp").read_text(), "mai aggiunto")
+        self.assertIn("A  pronto.cpp", self._git(self.clone, "status", "--porcelain"))
+
+    def test_commit_non_pubblicato_resta(self) -> None:
+        self._commit(self.clone, "b.txt")
+        self._commit(self.origine, "c.txt")  # main goes on meanwhile
+        self.assertEqual(self._prepara(), (True, "claude/x"))
+        self.assertTrue((self.clone / "b.txt").exists())
+
+    def test_senza_richiesta_o_senza_lavoro_si_riparte_da_main(self) -> None:
+        self.assertEqual(self._prepara(), (False, "main"))
+        self._git(self.clone, "switch", "-q", "claude/x")
+        (self.clone / "nuovo.cpp").write_text("x")
+        self.assertEqual(self._prepara(riprendi=False), (False, "main"))
+        self.assertFalse((self.clone / "nuovo.cpp").exists())
+
+    def test_con_la_pull_request_vale_il_ramo_pubblicato(self) -> None:
+        self._git(self.clone, "push", "-q", "origin", "claude/x")
+        (self.clone / "nuovo.cpp").write_text("x")
+        self.assertEqual(self._prepara("claude/x"), (True, "claude/x"))
+        # Someone else published on the branch: the clone is behind.
+        self._git(self.origine, "switch", "-q", "claude/x")
+        self._commit(self.origine, "d.txt")
+        self.assertEqual(self._prepara("claude/x"), (False, "claude/x"))
+        self.assertTrue((self.clone / "d.txt").exists())
+        self.assertFalse((self.clone / "nuovo.cpp").exists())
+
+
 class AmbienteTest(unittest.TestCase):
     def test_ccache(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp}):
@@ -294,6 +361,20 @@ class AvviaTest(unittest.TestCase):
         self.assertTrue(let.impegno_ok())
         self.assertEqual(let.uscita, 0)
 
+
+    def test_tempo_scaduto(self) -> None:
+        """systemd stops everything at the limit: no "macchina.uscita" at the end."""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = pathlib.Path(tmp) / "finto"
+            lav = agenti.Lavoro("codex", "a/b", "/srv/catene/codex/a__b-1", None, "main", "fai",
+                                configurazione.Scelta("gpt-6.1-sol", "high", "t"), "uuid-1", 0, "100%", "1G")
+            for fine, minuti, atteso in (("", 0, True), ("", 5, False),
+                                         ("print('{\"type\": \"macchina.uscita\", \"codice\": 0}')", 0, False)):
+                with self.subTest(fine=fine, minuti=minuti):
+                    script.write_text(f"import sys\nsys.stdin.read()\n{fine}\n")
+                    lav.minuti = minuti
+                    let = agenti.avvia(lav, "segreto", comando=str(script), prefisso=(sys.executable,))
+                    self.assertEqual(let.scaduto, atteso)
 
     def test_registro_senza_segreti(self) -> None:
         """The session log is readable by the group osservatori: no token in it."""

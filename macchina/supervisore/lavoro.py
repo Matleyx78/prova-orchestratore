@@ -6,12 +6,13 @@ The event (client_payload, at most 10 top-level keys) is:
     {"repo": "owner/name", "issue": 12, "pr": 34 | null, "ruolo": "revisione",
      "giro": 1, "agente": "claude", "sha": "…" | null, "motivo": "…",
      "opzioni": {"impegno": "high", "modello": "…", "tentativo": 2, "escalation": 1,
-                 "dopo": 56, "anticipata": 1}}
+                 "dopo": 56, "anticipata": 1, "prosegue": 1}}
 
 ``dopo`` is the pull request whose merge starts the issue ("Avvia dopo il
 merge"): a chain already started once starts again, once per merge.
 ``anticipata`` marks a review sent while the CI of the commit was still
 running (``revisione_subito``, ci.py): the message says so to the reviewer.
+``prosegue`` counts the times a job that ran out of time went on by itself.
 
 A "smistamento" of round 0 is about a stop of the executor and goes to the
 reviewer; from round 1 it is about that review and goes to the executor.
@@ -161,6 +162,7 @@ def esegui(amb: Ambiente, ev: dict) -> str:
                 # Quota, credential, disk: the marker already holds the number
                 # of the next attempt (it skipped one before, F2 20/12/2026).
                 tentativo = max(tentativo, prec.tentativo)
+        riprendi = _da_riprendere(ch, job_id, agente)
         crashes = riprese(ch.marcatori, job_id)
         if crashes >= int(amb.cfg["limiti"]["riprese_massime"]) and not opz.get("riavvio"):
             _ferma(amb, ch, job_id, ruolo, giro, agente, prec.tentativo, ev.get("sha"), prec,
@@ -250,7 +252,8 @@ def esegui(amb: Ambiente, ev: dict) -> str:
                 preverifica=rcfg["preverifica"], modello=scelta.modello, impegno=scelta.impegno,
                 descrizione=(pr or {}).get("body") or "", smistamento=smistamento,
                 diretto=bool(rcfg.get("caso_diretto")) and not ch.correzione,
-                esecutore=ch.esecutore.capitalize(), anticipata=bool(opz.get("anticipata")))
+                esecutore=ch.esecutore.capitalize(), anticipata=bool(opz.get("anticipata")),
+                scrive=agente == ch.esecutore, minuti=amb.cfg["limiti"]["minuti"][ruolo])
             lav = agenti.Lavoro(
                 agente=agente, repo=repo,
                 clone=str(catene_dir / agente / f"{repo.replace('/', '__')}-{issue}"),
@@ -258,7 +261,8 @@ def esegui(amb: Ambiente, ev: dict) -> str:
                 ramo_principale=rcfg.get("ramo_principale", "main"),
                 prompt=prompt, scelta=scelta, sessione=str(uuid.uuid4()),
                 minuti=int(amb.cfg["limiti"]["minuti"][ruolo]),
-                cpu=amb.cfg["limiti"]["cpu"], memoria=amb.cfg["limiti"]["memoria"])
+                cpu=amb.cfg["limiti"]["cpu"], memoria=amb.cfg["limiti"]["memoria"],
+                riprendi=riprendi)
             log = None
             if amb.registri:
                 amb.registri.mkdir(parents=True, exist_ok=True)
@@ -364,6 +368,18 @@ def _sha_di_partenza(marcatori, job_id: str, sha: Optional[str]) -> Optional[str
     return sha
 
 
+def _da_riprendere(ch: catena_mod.Catena, job_id: str, agente: str) -> bool:
+    """Whether the clone of the agent may hold unfinished work of this very job.
+
+    Only when the last transition of the chain is of this job, started and not
+    finished: after any other job the files in the clone are old. A reviewer
+    writes no files, so its clone always starts clean.
+    """
+    last = ch.marcatori[-1] if ch.marcatori else None
+    return (agente == ch.esecutore and last is not None and last.id == job_id
+            and last.stato in ("avviato", "interrotto", "in-coda") and bool(ch.avvii(job_id)))
+
+
 class _nessun_blocco:
     def __enter__(self):
         return True
@@ -402,7 +418,7 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
     # during the session, wait for it instead of crashing at once (G6, F2:
     # the marker stayed "avviato" and «Salute» sent the job again only after
     # the role limit + 30 minutes). Reads only; the chain lock stays held, and
-    # the longest role (120) + 15 stays under the 180 of lavoro.yml.
+    # the longest role + 15 stays under the 180 of lavoro.yml.
     dal = min([inizio.strftime("%Y-%m-%dT%H:%M:%SZ")] + ch0.avvii(marker.id))
 
     def rileggi() -> catena_mod.Catena:
@@ -442,6 +458,8 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
         _ferma(amb, ch0, marker.id, ruolo, giro, agente, t, sha_inizio, prec,
                "modello o impegno diversi da quelli richiesti", [riga])
         return f"{marker.id}: modello diverso"
+    if lettura.scaduto:
+        return _scaduto(amb, ev, ch, marker, prec, [riga])
     if (ok_model is None or ok_effort is None) and policy == "ferma":
         _ferma(amb, ch0, marker.id, ruolo, giro, agente, t, sha_inizio, prec,
                "modello o impegno non verificabili dal registro della sessione", [riga])
@@ -655,6 +673,32 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
         return f"{marker.id}: analisi scritta"
 
     raise Rifiuto(f"ruolo non gestito: {ruolo}")
+
+
+def _scaduto(amb: Ambiente, ev: dict, ch: catena_mod.Catena, marker: protocollo.Marcatore, prec,
+             righe: list) -> str:
+    """The job reached the time limit of its role.
+
+    The executor goes on by itself from the files it left, with the same effort
+    (a higher one is slower), up to ``prosegui_massimi`` times. A reviewer has
+    nothing to go on from: it stops for the owner.
+    """
+    opz = ev.get("opzioni") or {}
+    minuti = amb.cfg["limiti"]["minuti"][ev["ruolo"]]
+    fatti = int(opz.get("prosegue") or 0)
+    motivo = f"tempo scaduto ({minuti} minuti)"
+    if ev["agente"] == ch.esecutore:
+        righe = righe + ["il lavoro non pubblicato resta nel clone: il prossimo tentativo riparte da lì"]
+        if fatti < int(amb.cfg["limiti"].get("prosegui_massimi", 0)):
+            opz = {k: v for k, v in opz.items() if k != "riavvio"}
+            amb.manda(dict(ev, opzioni=dict(opz, prosegue=fatti + 1, tentativo=marker.tentativo + 1)))
+            guasti.punto("prima-transizione")
+            scrivi(amb, ch.numero_pr or ch.issue, ch.repo, marker.con(stato="interrotto", pr=ch.numero_pr),
+                   f"{ev['ruolo']}: {motivo}, continua da dove era", righe, prec)
+            return f"{marker.id}: tempo scaduto, continua"
+    _ferma(amb, ch, marker.id, ev["ruolo"], ev["giro"], ev["agente"], marker.tentativo,
+           ch.pr["head"]["sha"] if ch.pr else None, prec, motivo, righe)
+    return f"{marker.id}: fermo ({motivo})"
 
 
 def _incompleto(amb: Ambiente, ev: dict, ch: catena_mod.Catena, marker: protocollo.Marcatore, prec,
