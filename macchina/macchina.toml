@@ -127,7 +127,9 @@ revisione_subito = true
 cpu = "400%"
 memoria = "8G"
 # Maximum minutes per role, after which the job is stopped.
-minuti = { esecuzione = 150, correzioni = 90, "correzioni-ci" = 90, revisione = 60, analisi = 45, ripresa = 150, smistamento = 90 }
+# Corrections run the whole pre-verification too, as long as a package: 48
+# minutes of clang-tidy alone when a header of solid-space changes.
+minuti = { esecuzione = 150, correzioni = 150, "correzioni-ci" = 150, revisione = 60, analisi = 45, ripresa = 150, smistamento = 90 }
 # Free space needed on /srv/catene before starting a job.
 spazio_minimo_gb = 10
 # Times a job of the executor that ran out of time goes on by itself, from the
