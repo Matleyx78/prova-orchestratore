@@ -509,6 +509,15 @@ RIAVVIO=1 scripts/avvia.sh <issue> "Riavvio dopo …"            # esecuzione o 
 RIAVVIO=1 scripts/passa.sh <agente> <pr> revisione <N>         # un passaggio
 ```
 
+**Tempo scaduto.** Ogni ruolo ha un tempo massimo (`minuti` in
+`macchina.toml`). Quando l'esecutore lo supera, la macchina ferma la sessione e
+ne avvia da sola un'altra, con lo stesso impegno, al più `prosegui_massimi`
+volte; poi si ferma con `ferma`. Un tentativo nuovo dello **stesso** lavoro,
+anche con `/riavvia`, riparte dai file e dai commit non pubblicati che trova nel
+clone. Se nel frattempo la catena ha fatto un altro lavoro, o qualcuno ha
+pubblicato sul ramo della pull request, il clone torna invece a ciò che c'è su
+GitHub.
+
 `RIAVVIO=1` chiede un tentativo nuovo anche se la macchina aveva già fermato
 quel lavoro. Senza, un evento ripetuto non fa niente (è il comportamento
 voluto contro i doppioni).

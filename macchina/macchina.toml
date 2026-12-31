@@ -127,9 +127,12 @@ revisione_subito = true
 cpu = "400%"
 memoria = "8G"
 # Maximum minutes per role, after which the job is stopped.
-minuti = { esecuzione = 120, correzioni = 90, "correzioni-ci" = 90, revisione = 60, analisi = 45, ripresa = 120, smistamento = 90 }
+minuti = { esecuzione = 150, correzioni = 90, "correzioni-ci" = 90, revisione = 60, analisi = 45, ripresa = 150, smistamento = 90 }
 # Free space needed on /srv/catene before starting a job.
 spazio_minimo_gb = 10
+# Times a job of the executor that ran out of time goes on by itself, from the
+# files it left in its clone, before it stops for the owner.
+prosegui_massimi = 2
 # Crash restarts of the same job before it stops for the owner.
 riprese_massime = 3
 # After the agent session, minutes to wait for GitHub before giving up (reads

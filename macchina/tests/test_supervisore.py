@@ -697,6 +697,51 @@ class CatenaTest(Base):
         out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex", riavvio=1))
         self.assertIn("attesa CI", out)
 
+    def test_tempo_scaduto_continua_poi_ferma(self) -> None:
+        """At the limit the session log is gone: not a wrong model, the work goes on."""
+        def scade(let, lav):
+            let.scaduto, let.uscita = True, 1
+            let.registro_letto, let.impegni_registro = False, set()
+        self.agente.azioni = [scade] * 4
+        ev = lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex", riavvio=1)
+        for n in (1, 2):
+            self.assertIn("continua", lavoro.esegui(self.amb, ev))
+            [ev] = self.eventi()
+            self.assertEqual(ev["opzioni"], {"prosegue": n, "tentativo": n + 1})
+        self.assertNotIn("ferma", self.gh.etichette_di(REPO, 10))
+        self.assertIn("tempo scaduto (150 minuti)", lavoro.esegui(self.amb, ev))
+        self.assertIn("ferma", self.gh.etichette_di(REPO, 10))
+        self.assertEqual(self.eventi(), [])
+        # Same effort every time, and only the first run starts from a clean clone.
+        self.assertEqual(len({lav.scelta.impegno for lav in self.agente.lavori}), 1)
+        self.assertEqual([lav.riprendi for lav in self.agente.lavori], [False, True, True])
+        self.assertIn("150 minuti", self.agente.lavori[0].prompt)
+        # `/riavvia` after the stop goes on from the same files.
+        self.gh.togli_etichetta(REPO, 10, "ferma")
+        lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex", riavvio=1))
+        self.assertTrue(self.agente.lavori[-1].riprendi)
+
+    def test_tempo_scaduto_del_revisore_ferma(self) -> None:
+        self.gh.nuova_pr(REPO, 20, 10, "a" * 40)
+
+        def scade(let, lav):
+            let.scaduto, let.uscita, let.impegni_registro = True, 1, set()
+        self.agente.azioni = [scade]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, 20, "revisione", 1, "claude", "a" * 40))
+        self.assertIn("fermo (tempo scaduto", out)
+        self.assertNotIn("Fai commit", self.agente.lavori[-1].prompt)
+        self.assertEqual(self.eventi(), [])
+
+    def test_un_altro_lavoro_parte_dal_clone_pulito(self) -> None:
+        self.gh.nuova_pr(REPO, 20, 10, "a" * 40)
+
+        def muore(let, lav):
+            let.scaduto, let.uscita = True, 1
+        self.agente.azioni = [muore, muore]
+        lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "esecuzione", 0, "codex"))
+        lavoro.esegui(self.amb, lavoro.evento(REPO, 10, 20, "correzioni", 1, "codex", "a" * 40))
+        self.assertFalse(self.agente.lavori[-1].riprendi)
+
     def test_incompleto_escalation_poi_ferma(self) -> None:
         def niente(let, lav):
             let.esito = {"stato": "incompleto", "motivo": "test rossi"}

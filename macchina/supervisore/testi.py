@@ -12,6 +12,7 @@ COMUNE = (
     "salvo che tocchi solo documenti o casi di riferimento;\n"
     "- presa in carico ed etichette come dice AGENTS.md (AA-Presa in carico all'inizio, tolta alla fine);\n"
     "{smistamento}"
+    "{tempo}"
     "- modello e impegno: la riga «Avviato dalla macchina» la scrive la macchina; tu scrivi "
     "«{modello}, impegno {impegno}» dove AGENTS.md chiede modello e impegno;\n"
     "- alla fine rispondi **solo** con l'esito strutturato richiesto (JSON), con lo SHA completo "
@@ -79,6 +80,10 @@ FORMA_SMISTAMENTO = (
     "dell'esecutore, «{esecutore} Decisione del responsabile: …»."
 )
 
+TEMPO = (
+    "- hai al massimo {minuti} minuti, compilazioni comprese: poi la macchina ferma la sessione. Fai commit "
+    "locali a mano a mano, anche prima della pre-verifica: un tentativo nuovo riparte da lì;\n")
+
 # Whether a [decisione] of this job goes first to the other agent.
 SMISTAMENTO = {
     "attivo": (
@@ -116,13 +121,14 @@ VERBALI = {
 
 
 def prompt(ruolo: str, descrizione: str = "", smistamento: str = "", diretto: bool = False,
-           anticipata: bool = False, **campi) -> str:
+           anticipata: bool = False, scrive: bool = False, **campi) -> str:
     if ruolo == "smistamento":
         ruolo = "smistamento-revisione" if campi["giro"] else "smistamento-arresto"
         campi["forma"] = FORMA_SMISTAMENTO.format(**campi)
     elif ruolo == "correzioni-ci" and campi["giro"] > campi.get("massimo", 3):
         ruolo = "correzioni-analisi"
     campi["smistamento"] = SMISTAMENTO.get(smistamento, "")
+    campi["tempo"] = TEMPO.format(**campi) if scrive and campi.get("minuti") else ""
     campi["diretto"] = DIRETTO if diretto else ""
     campi["anticipata"] = ANTICIPATA if anticipata else ""
     campi["verbale"] = "".join(

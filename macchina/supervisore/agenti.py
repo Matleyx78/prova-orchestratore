@@ -17,6 +17,7 @@ import dataclasses
 import json
 import re
 import subprocess
+import time
 from typing import Iterable, Optional
 
 from . import configurazione
@@ -67,6 +68,7 @@ class Lavoro:
     cpu: str
     memoria: str
     ripresa: Optional[str] = None  # session/thread id to resume
+    riprendi: bool = False  # keep what an interrupted run of this job left in the clone
 
     def descrizione(self) -> dict:
         return {
@@ -80,6 +82,7 @@ class Lavoro:
             "impegno": self.scelta.impegno,
             "sessione": self.sessione,
             "ripresa": self.ripresa,
+            "riprendi": self.riprendi,
         }
 
 
@@ -103,6 +106,7 @@ class Lettura:
     riavvio_quota: str = ""
     credenziale: bool = False
     uscita: Optional[int] = None
+    scaduto: bool = False  # stopped at the time limit of its role
     token_ingresso: int = 0
     token_uscita: int = 0
     eventi: int = 0
@@ -261,6 +265,7 @@ def avvia(lavoro: Lavoro, token_github: str, registro=None, comando: str = AVVIA
     """Run one session through the wrapper and read its stream."""
     lettura = Lettura(agente=lavoro.agente, richiesto=lavoro.scelta)
     args = [*prefisso, comando, lavoro.agente, lavoro.cpu, lavoro.memoria, str(lavoro.minuti * 60)]
+    inizio = time.monotonic()
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True, bufsize=1) as proc:
         assert proc.stdin and proc.stdout
@@ -273,5 +278,9 @@ def avvia(lavoro: Lavoro, token_github: str, registro=None, comando: str = AVVIA
             lettura.leggi_riga(line)
         proc.wait()
     if lettura.uscita is None:
+        # dentro.py did not reach its end: systemd stopped it (RuntimeMaxSec),
+        # or it died. At the limit it takes the session log with it, so the
+        # effort cannot be read: that is not a wrong model.
         lettura.uscita = proc.returncode
+        lettura.scaduto = time.monotonic() - inizio >= lavoro.minuti * 60
     return lettura
