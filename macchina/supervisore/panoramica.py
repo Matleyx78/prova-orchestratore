@@ -5,7 +5,10 @@ issues with an `agente:` label are read, updated in the last days or worked on
 by an open pull request updated in the last days: once there is a pull request
 the machine and the agents write in it, and the issue stays as it was (the
 pilot, 26/12/2026: chains resumed after eight days were not seen). The open
-pull requests are read once per repository.
+pull requests are read once per repository. An issue comes from that list and is
+not read again, and one without comments costs no request: after the opening of
+a stage most of them never started (01/01/2027: 81 out of 87, 200 requests for
+every event, and the hourly limit of GitHub was over).
 """
 
 from __future__ import annotations
@@ -86,7 +89,8 @@ def leggi(amb, giorni: int = 7) -> list[Voce]:
             labels = {l["name"] for l in item["labels"]}
             if not any(l.startswith("agente:") for l in labels):
                 continue
-            ch = catena_mod.leggi(amb.gh, repo, item["number"], amb.autore, aperte=aperte, unite=True)
+            ch = catena_mod.leggi(amb.gh, repo, item["number"], amb.autore, aperte=aperte, unite=True,
+                                  dati=item)
             last = ch.ultimo()
             when = tempo_del_marcatore(ch, last) if last else None
             out.append(Voce(repo, item["number"], item.get("title", ""), labels | ch.etichette_pr,

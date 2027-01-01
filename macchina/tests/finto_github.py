@@ -34,7 +34,7 @@ class FintoGitHub:
 
     def nuova_issue(self, repo: str, n: int, labels: list[str], title: str = "issue") -> dict:
         item = {"number": n, "title": title, "labels": [{"name": l} for l in labels],
-                "state": "open", "body": "", "updated_at": self.now()}
+                "state": "open", "body": "", "comments": 0, "updated_at": self.now()}
         self.issues[(repo, n)] = item
         return item
 
@@ -55,6 +55,7 @@ class FintoGitHub:
         if (repo, n) in self.issues:
             # As on GitHub: a comment in the pull request does not touch the issue.
             self.issues[(repo, n)]["updated_at"] = c["created_at"]
+            self.issues[(repo, n)]["comments"] = len(self.comments[(repo, n)])
         return c
 
     def controlli(self, repo: str, sha: str, *runs: tuple[str, str, str]) -> None:
