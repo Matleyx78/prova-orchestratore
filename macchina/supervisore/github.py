@@ -25,6 +25,8 @@ class ErroreGitHub(RuntimeError):
         super().__init__(f"GitHub {status} su {path}: {message}")
         self.status = status
         self.path = path
+        # The hourly limit answers 403 (or 429), and it ends by itself.
+        self.limite = status in (403, 429) and "rate limit" in message.lower()
 
 
 class GitHub:
@@ -115,20 +117,29 @@ class GitHub:
         self.call("POST", f"/repos/{repo}/dispatches", {"event_type": tipo, "client_payload": dati})
 
 
+# The limit of requests starts again every hour. After a session near the limit
+# of its role lavoro.yml may stop the job first: the same as a crash.
+MINUTI_LIMITE = 60
+
+
 def con_ripetizioni(fn: Callable[[], Any], minuti: float,
                     ora: Callable[[], dt.datetime], dormi: Callable[[float], None] = time.sleep,
                     attesa: float = 60.0) -> Any:
-    """Retry a read on 5xx, 429 or network errors for up to ``minuti`` minutes.
+    """Retry a read on 5xx, 429 or network errors for up to ``minuti`` minutes,
+    or up to MINUTI_LIMITE when the hourly limit of requests is over.
 
     Never used for writes: a write that timed out may have happened, so the
     caller reconciles instead. The last error is raised when time is up.
     """
-    fine = ora() + dt.timedelta(minutes=minuti)
+    inizio = ora()
+    fine = inizio + dt.timedelta(minutes=minuti)
     while True:
         try:
             return fn()
         except ErroreGitHub as exc:
-            if exc.status < 500 and exc.status != 429:
+            if exc.limite:
+                fine = max(fine, inizio + dt.timedelta(minutes=MINUTI_LIMITE))
+            elif exc.status < 500 and exc.status != 429:
                 raise
             errore: Exception = exc
         except OSError as exc:  # URLError, timeouts, connection reset

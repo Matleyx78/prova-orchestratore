@@ -577,6 +577,15 @@ con la cache piena (la compilazione passa da 17 minuti e mezzo a 2).
   sessione: l'agente vede l'errore e può riprovare. Il registro della sessione
   finisce con l'evento `macchina.risorse`: picco di memoria (cache dei file
   compresa) e processi uccisi.
+- **Limite di richieste a GitHub.** È orario e vale per l'account, non per il
+  token: lo dividono la macchina, gli script sul PC e le chat. «Stato della
+  macchina» e «Salute» leggono solo le issue che hanno almeno un commento o una
+  pull request: una tappa appena aperta non costa niente (il 01/01/2027, con 81
+  issue mai partite su 87, ogni evento ne costava quasi 200 e il limite è
+  finito). Se finisce lo stesso, un lavoro appena concluso aspetta fino a
+  un'ora («GitHub non risponde … riprovo» nel log); gli eventi «CI finita»
+  falliscono, e li recupera «Salute». Quante ne usa un evento lo dice la riga
+  «richieste all'API: N» del suo log.
 - **ccache.** La cartella `/srv/catene/ccache` è comune ai due agenti e serve
   a tutti i cloni. La sandbox di Codex la può scrivere solo perché sta nei
   `writable_roots` dei suoi profili: senza, ogni compilazione fallirebbe. Per

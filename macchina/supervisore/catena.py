@@ -208,15 +208,17 @@ def issue_della_pr(pr: dict) -> list[int]:
 
 
 def leggi(gh: GitHub, repo: str, issue: int, autore: str, pr: Optional[int] = None,
-          aperte: Optional[list] = None, unite: bool = False) -> Catena:
+          aperte: Optional[list] = None, unite: bool = False, dati: Optional[dict] = None) -> Catena:
     """``unite``: when the last transition is the start of a job on the issue,
-    look for its end also in the pull requests already closed."""
-    data = gh.call("GET", f"/repos/{repo}/issues/{issue}")
+    look for its end also in the pull requests already closed. ``dati``: the
+    issue, when the caller has just read it from a list."""
+    data = dati or gh.call("GET", f"/repos/{repo}/issues/{issue}")
     labels = {l["name"] for l in data.get("labels", [])}
     agents = [l.split(":", 1)[1] for l in labels if l.startswith("agente:")]
     executor = agents[0] if len(agents) == 1 and agents[0] in ("claude", "codex") else None
     pr_data = gh.call("GET", f"/repos/{repo}/pulls/{pr}") if pr else pr_della_issue(gh, repo, issue, autore, aperte)
-    c_issue = gh.commenti(repo, issue)
+    # An issue that never started has no comments: nothing to ask for.
+    c_issue = [] if dati and dati.get("comments") == 0 else gh.commenti(repo, issue)
     c_pr = gh.commenti(repo, pr_data["number"]) if pr_data else []
     chain = f"{repo}#{issue}"
 

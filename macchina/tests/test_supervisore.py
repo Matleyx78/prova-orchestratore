@@ -291,6 +291,25 @@ class RipetizioniTest(unittest.TestCase):
             con_ripetizioni(self.fallisce(ErroreGitHub(404, "not found", "/x")), 15, self.ora, self.dormi)
         self.assertEqual(self.pause, [])
 
+    def test_limite_orario_aspettato(self) -> None:
+        # 01/01/2027, tecnigrafo#1443: the session had published, and the job
+        # crashed on the first read after it.
+        limite = ErroreGitHub(403, "API rate limit exceeded for user ID 1", "/x")
+        self.assertEqual(con_ripetizioni(self.fallisce(*[limite] * 40), 15, self.ora, self.dormi), "ok")
+        self.assertEqual(sum(self.pause), 40 * 60)
+
+    def test_limite_orario_al_massimo_un_ora(self) -> None:
+        fn = self.fallisce(*[ErroreGitHub(403, "API rate limit exceeded", "/x")] * 100)
+        with self.assertRaises(ErroreGitHub):
+            con_ripetizioni(fn, 15, self.ora, self.dormi)
+        self.assertEqual(sum(self.pause), 60 * 60)
+
+    def test_403_dei_permessi_non_ripetuto(self) -> None:
+        fn = self.fallisce(ErroreGitHub(403, "Resource not accessible by personal access token", "/x"))
+        with self.assertRaises(ErroreGitHub):
+            con_ripetizioni(fn, 15, self.ora, self.dormi)
+        self.assertEqual(self.pause, [])
+
     def test_si_arrende_dopo_i_minuti(self) -> None:
         fn = self.fallisce(*[urllib.error.URLError("timed out")] * 100)
         with self.assertRaises(urllib.error.URLError):

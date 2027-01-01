@@ -64,6 +64,20 @@ class VetrinaTest(Base):
         vetrina.aggiorna(self.amb, {}, "prova")
         self.assertNotIn("Macchina in pausa", issue["body"])
 
+    def test_le_issue_mai_partite_non_costano_richieste(self) -> None:
+        # The opening of a stage: many issues, none with a comment.
+        self.gh.commento_di(REPO, 10, marker().testo())
+        self.gh.richieste = 0
+        prima = [v.issue for v in panoramica.leggi(self.amb)]
+        costo = self.gh.richieste
+        for n in range(100, 150):
+            self.gh.nuova_issue(REPO, n, ["agente:claude", "pacchetto"])
+        self.gh.richieste = 0
+        voci = panoramica.leggi(self.amb)
+        self.assertEqual(self.gh.richieste, costo)
+        self.assertEqual(len(voci), len(prima) + 50)
+        self.assertEqual([v.ultimo.stato for v in voci if v.issue == 10], ["avviato"])
+
     def test_durata(self) -> None:
         self.assertEqual(vetrina.durata(5), "5 min")
         self.assertEqual(vetrina.durata(125), "2 h 5 min")
