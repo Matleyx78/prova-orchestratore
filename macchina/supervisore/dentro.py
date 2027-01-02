@@ -39,6 +39,8 @@ UUID_RE = re.compile(r"^[0-9a-f-]{8,64}$")
 # Hours without a job after which the build folder of a clone goes away. Longer
 # than the longest job (macchina.toml, minuti): a build in use is never touched.
 ORE_BUILD = 4
+# How deep in a clone a build folder is looked for (third_party/x/build/ci is 4).
+PROFONDITA_BUILD = 5
 
 CLAUDE_TOOLS = ",".join([
     "Read", "Edit", "Write", "Glob", "Grep",
@@ -169,7 +171,8 @@ def pulisci(agent: str, adesso: float) -> list[str]:
 
     A build of Tecnigrafo takes almost 4 GB and there is a clone per issue. The
     last job of a clone is the date of its FETCH_HEAD: prepare_clone fetches at
-    every start. The clone stays; with ccache a new build takes minutes.
+    every start. The clone stays; with ccache a new build takes minutes. Codex
+    also builds in folders with a name of its own: they go away too.
     """
     tolte = []
     for clone in sorted((CATENE / agent).iterdir()):
@@ -184,13 +187,33 @@ def pulisci(agent: str, adesso: float) -> list[str]:
             continue
         # Leftover of a cleanup that was interrupted.
         shutil.rmtree(vecchia, ignore_errors=True)
-        if not build.is_dir():
-            continue
-        # Renamed first: a job that starts now finds no build, not half a build.
-        build.rename(vecchia)
-        shutil.rmtree(vecchia)
-        tolte.append(clone.name)
+        cartelle = ([build] if build.is_dir() else []) + build_altrove(clone)
+        for cartella in cartelle:
+            # Renamed first: a job that starts now finds no build, not half a build.
+            cartella.rename(vecchia)
+            shutil.rmtree(vecchia)
+        if cartelle:
+            tolte.append(clone.name)
     return tolte
+
+
+def build_altrove(clone: pathlib.Path) -> list[pathlib.Path]:
+    """The build folders of CMake outside ``build/``, whatever their name.
+
+    Known by their CMakeCache.txt. A folder with a CMakeLists.txt holds sources,
+    maybe of an interrupted job, and stays. Links are never followed.
+    """
+    trovate = []
+    for radice, cartelle, file in os.walk(clone):
+        qui = pathlib.Path(radice)
+        if qui == clone:
+            cartelle[:] = [c for c in cartelle if c not in (".git", "build")]
+        elif "CMakeCache.txt" in file and "CMakeLists.txt" not in file:
+            trovate.append(qui)
+            cartelle.clear()
+        elif len(qui.relative_to(clone).parts) >= PROFONDITA_BUILD:
+            cartelle.clear()
+    return trovate
 
 
 def togli_home(base: pathlib.Path, adesso: float) -> None:

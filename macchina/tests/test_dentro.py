@@ -145,6 +145,42 @@ class PuliziaTest(unittest.TestCase):
         dentro.pulisci("codex", self.ORA)
         self.assertFalse((clone / "build-da-togliere").exists())
 
+    def test_build_con_altri_nomi(self) -> None:
+        # 02/01/2027: 28 GB in six clones of closed issues, in folders like
+        # these, and the disk of the machine under its minimum.
+        nomi = ("build-pt26", ".issue-1405", ".git-pt19-scratch/build/ci", "out/linux",
+                "third_party/solid-space/build/ci")
+        fermo, attivo = self._clone("tg-1", 9), self._clone("tg-2", 1)
+        for clone in (fermo, attivo):
+            for nome in nomi:
+                (clone / nome / "CMakeFiles").mkdir(parents=True)
+                (clone / nome / "CMakeCache.txt").write_text("x")
+        (fermo / ".git-pt19-scratch" / "nota.md").write_text("x")
+        self.assertEqual(dentro.pulisci("codex", self.ORA), ["tg-1"])
+        for nome in nomi:
+            self.assertFalse((fermo / nome).exists(), nome)
+            self.assertTrue((attivo / nome / "CMakeCache.txt").exists(), nome)
+        self.assertFalse((fermo / "build-da-togliere").exists())
+        self.assertTrue((fermo / ".git-pt19-scratch" / "nota.md").exists())
+        self.assertEqual(dentro.pulisci("codex", self.ORA), [])
+
+    def test_sorgenti_e_collegamenti_restano(self) -> None:
+        clone = self._clone("tg-1", 9)
+        shutil.rmtree(clone / "build")
+        fuori = self.catene / "fuori"
+        for cartella in (fuori, clone / "prova", clone / "nuovi"):
+            cartella.mkdir()
+        (fuori / "CMakeCache.txt").write_text("x")
+        (clone / "collegamento").symlink_to(fuori)
+        # CMake run inside the sources, and the files of an interrupted job.
+        for nome in ("prova/CMakeCache.txt", "prova/CMakeLists.txt", "nuovi/x.cpp",
+                     "CMakeCache.txt", ".git/CMakeCache.txt"):
+            (clone / nome).write_text("x")
+        self.assertEqual(dentro.pulisci("codex", self.ORA), [])
+        self.assertTrue((fuori / "CMakeCache.txt").exists())
+        self.assertTrue((clone / "prova" / "CMakeLists.txt").exists())
+        self.assertTrue((clone / "nuovi" / "x.cpp").exists())
+
     def test_ogni_lavoro_aggiorna_la_data(self) -> None:
         """prepare_clone, with a real git: its fetch is what marks the clone as used."""
         env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="x", GIT_AUTHOR_EMAIL="x@x",
