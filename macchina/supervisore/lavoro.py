@@ -563,12 +563,14 @@ def _dopo(amb: Ambiente, ev: dict, ch0: catena_mod.Catena, marker: protocollo.Ma
         head = ch.pr["head"]["sha"]
         titolo = f"{ruolo} pubblicato, attendo la CI di {head[:7]}"
         if head == sha_base:
-            senza_commit = ruolo in ("correzioni", "smistamento") or marker.id == _id_dopo_smistamento(issue)
+            senza_commit = (ruolo in ("correzioni", "smistamento", "ripresa")
+                            or marker.id == _id_dopo_smistamento(issue))
             if not senza_commit or stato_agente != "finito":
                 return _incompleto(amb, ev, ch, marker, prec, scelta, righe, "nessun commit nuovo pubblicato")
             # A blocker fixed outside the code (title or description of the
             # pull request, labels) needs no commit: the same commit goes back
-            # to review, through its CI as usual (F3, night 1: #87).
+            # to review, through its CI as usual (F3, night 1: #87). Likewise a
+            # decision of the owner that changes only issues (solid-space#548).
             titolo = f"{ruolo} senza commit nuovo: di nuovo in revisione {head[:7]}, dopo la sua CI"
         elif stato_agente != "finito":
             # Half a job never goes to review, even when its CI is green.
