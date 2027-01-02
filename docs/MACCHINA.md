@@ -598,7 +598,9 @@ con la cache piena (la compilazione passa da 17 minuti e mezzo a 2).
   trova. Si usa la cartella dei sorgenti data da CMake.
 - **Spazio.** Una `build/` di Tecnigrafo occupa quasi 4 GB. A ogni giro
   «Salute» toglie quelle dei cloni senza lavori da 4 ore (`ORE_BUILD` in
-  `dentro.py`, più della durata massima di un lavoro); il clone resta.
+  `dentro.py`, più della durata massima di un lavoro); il clone resta. Toglie
+  anche le compilazioni in cartelle con un altro nome, che riconosce dal file
+  `CMakeCache.txt`: Codex ne fa, e il 02/01/2027 occupavano 28 GB.
 
 La sonda che prova tutto questo in una sessione vera va lanciata per nome, a
 coda vuota (la prima dura circa 40 minuti, la seconda usa la cache):
