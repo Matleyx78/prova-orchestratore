@@ -621,6 +621,35 @@ class CatenaTest(Base):
         [ev] = self.eventi()
         self.assertEqual((ev["ruolo"], ev["opzioni"]["impegno"]), ("correzioni", "xhigh"))
 
+    def test_ripresa_senza_commit_torna_in_revisione(self) -> None:
+        # solid-space#548: the decision changed only the «Dipende da» lines of
+        # three issues. Before, the machine called it «incompleto» and tried
+        # again with a higher effort, to the same end.
+        gh = self.gh
+        gh.nuova_pr(REPO, 20, 10, "a" * 40)
+        self._verde("a" * 40)
+        gh.commento_di(REPO, 20, "Revisione di Claude\n\nGiro di revisione: 1\n\n[bloccante] righe delle issue")
+
+        def righe(let, lav):
+            gh.commento_di(REPO, 20, "Decisione applicata alle issue, nessun commit.")
+            let.esito = {"stato": "finito", "pr": 20, "sha": "a" * 40}
+        self.agente.azioni = [righe]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "ripresa", 0, "codex", id="10-ripresa-7"))
+        self.assertIn("attesa CI", out)
+        [ev] = self.eventi()
+        self.assertEqual((ev["ruolo"], ev["giro"], ev["agente"], ev["sha"]),
+                         ("revisione", 2, "claude", "a" * 40))
+
+    def test_ripresa_senza_commit_e_non_finita_resta_incompleta(self) -> None:
+        self.gh.nuova_pr(REPO, 20, 10, "a" * 40)
+        self._verde("a" * 40)
+
+        def niente(let, lav):
+            let.esito = {"stato": "incompleto", "motivo": "test rossi"}
+        self.agente.azioni = [niente]
+        out = lavoro.esegui(self.amb, lavoro.evento(REPO, 10, None, "ripresa", 0, "codex", id="10-ripresa-7"))
+        self.assertIn("escalation a xhigh", out)
+
     def test_ripresa_del_revisore_con_bloccante(self) -> None:
         # The resume comes with round 0 (decisione.yml) and round 1 already
         # had its corrections: the new ones are about round 1, under an id
